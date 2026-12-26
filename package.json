@@ -1,7 +1,7 @@
 {
   "name": "dsh-npm-release",
-  "version": "1.0.2",
-  "description": "按本机真实踩过的坑做 npm 打包与发布：凭据形态与包级 scope、镜像与发布源分流、代理可连通性、缓存可写性、2FA 人工授权、发布后以 registry 的 versions 是否真的出现该版本为准，而不是拿 202 当成功。",
+  "version": "1.1.0",
+  "description": "DSH npm 发布插件，支持工作区检查、包外打包、交互式 2FA、OIDC、暂存发布、回执对账与压缩包校验。",
   "keywords": [
     "dsh",
     "dsh-plugin",
@@ -19,7 +19,8 @@
     ".": "./index.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./client": "./client.js"
   },
   "engines": {
     "node": ">=20"
@@ -37,10 +38,11 @@
     "check:icon": "node scripts/check-icon.mjs",
     "probe": "node scripts/probe-2fa.mjs",
     "smoke": "node test/smoke.mjs status",
-    "test": "node test/unit.mjs && node scripts/check-icon.mjs && node scripts/check.mjs"
+    "test": "node test/unit.mjs && node --test test/integration.mjs && node scripts/check-icon.mjs && node scripts/check.mjs"
   },
   "files": [
     "index.js",
+    "client.js",
     "lib",
     "locale",
     "cordis.patch.yml",
@@ -56,11 +58,30 @@
   "icon": "./icon.svg",
   "meta": {
     "title": "npm release",
-    "description": "Check, pack, publish and verify an npm package in one place. The publish step waits for a human to authorize the 2FA prompt, and success is confirmed from the registry's versions instead of the publish command's exit code."
+    "description": "Check and publish npm workspaces with interactive 2FA or OIDC, inspect staged releases and reconcile receipts against registry metadata and tarballs."
   },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
     }
+  },
+  "dependencies": {
+    "@npmcli/map-workspaces": "^4.0.2",
+    "http-proxy-agent": "^7.0.2",
+    "https-proxy-agent": "^7.0.6",
+    "ini": "^5.0.0",
+    "semver": "^7.8.6",
+    "socks-proxy-agent": "^8.0.5",
+    "tar": "^7.5.24"
+  },
+  "optionalDependencies": {
+    "node-pty": "^1.1.0"
   }
 }

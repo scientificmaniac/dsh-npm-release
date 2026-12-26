@@ -4,6 +4,13 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 This is the English counterpart of [CHANGELOG.md](CHANGELOG.md); the Chinese file is authoritative when wording differs.
 
+## [1.1.0] - 2026-12-27
+
+- Added workspaces, release previews, interactive authorization, OIDC, provenance flags and staging helpers.
+- Pack outside the project and publish the scanned archive. Check entry points, sizes and sensitive content.
+- Added locks, receipts, cancellation, two-endpoint verification, external reconciliation and offline smoke results.
+- Settings display recent receipts and Loader overrides. Interactive mode requires optional node-pty.
+
 ## [1.0.2] - 2026-11-19
 
 This release fixes problems introduced by the fixes in v1.0.1 itself, and adds tests that actually catch regressions.

@@ -479,7 +479,7 @@ section('版本比较与 JSON')
 equal('1.0.0 < 1.0.1', compareVersions('1.0.0', '1.0.1') < 0, true)
 equal('1.1.0 > 1.0.9', compareVersions('1.1.0', '1.0.9') > 0, true)
 equal('相等', compareVersions('2.0.0', '2.0.0'), 0)
-equal('忽略预发布后缀', compareVersions('1.1.1-beta.1', '1.1.1'), 0)
+equal('预发布低于正式版', compareVersions('1.1.1-beta.1', '1.1.1') < 0, true)
 equal('1.10.0 > 1.9.0', compareVersions('1.10.0', '1.9.0') > 0, true)
 
 equal('解析纯 JSON 对象', extractJson('{"a":1}')?.a, 1)

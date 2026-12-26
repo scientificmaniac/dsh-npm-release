@@ -12,7 +12,7 @@ Its structure follows the actual repository rather than the template it was mode
 
 ## 环境准备 / Setup
 
-- **Node ≥ 20**（`package.json` 的 `engines.node`）。仓库**没有第三方依赖**，也没有 lockfile，因此不需要 `npm install` / `npm ci`。
+- **Node ≥ 20**（`package.json` 的 `engines.node`）。依赖由 package-lock.json 锁定，先运行 `npm ci`。
 - 单元测试不需要登录 npm，也不需要网络：分类器与纯函数都用本地样本驱动。
 - `test/smoke.mjs` 会连真实 registry 并读取本机 `.npmrc`，属于手动自检，不在 CI 中运行。
 - 可选：装好 DSH Desktop 以便从 Host 侧调用 `npm_release` 工具；改动 Host 行为后必须重启 DSH。
@@ -28,7 +28,7 @@ npm test
 
 | 路径 | 职责 |
 | --- | --- |
-| `index.js` | Host 入口：注册 `npm_release` 工具、五个动作的编排、服务暴露 |
+| `index.js` | Host 入口：注册 `npm_release` 工具、七个动作的编排、服务暴露 |
 | `lib/credentials.js` | 凭据形态诊断、`npm token list` 解析、账号 2FA 查询 |
 | `lib/npm-run.js` | npm 入口定位、隔离 userconfig、缓存、代理变量、命令执行 |
 | `lib/check-runner.js` | 十项发布前检查的编排 |
@@ -70,7 +70,7 @@ node test/smoke.mjs verify   # 对真实包校验 registry
 
 ## 代码约定 / Conventions
 
-- **纯 ESM、零依赖、无构建步骤。** 不要引入打包器或转译。
+- **纯 ESM、无构建步骤。** 不要引入打包器或转译。
 - **逻辑放 `lib/`，`index.js` 只做编排。** 工具入口与将来的设置页共用同一份服务实现，不要在入口里复制逻辑。
 - **面向模型的文本统一走 `lib/render.js`**，避免工具与其它入口说法不一致。
 - **判定与渲染分离。** registry 状态这类结论用纯函数产出（见 `interpretPackageDoc`），这样才能被测试真正覆盖——把判定内联进网络函数，会导致删掉判定而测试全绿。
