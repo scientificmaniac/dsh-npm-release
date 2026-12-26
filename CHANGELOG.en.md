@@ -24,6 +24,10 @@ This is the English counterpart of [CHANGELOG.md](CHANGELOG.md); the Chinese fil
 - Added 17 targeted cases in `test/features.test.mjs` and wired them into `npm test`: 202 pending and tag propagation, same-origin endpoint completion and conflict fast-fail, verification budgets, receipt confirmation/reconciliation, staged decisions, real ECDSA signatures and the three evidence states, pending/failure rendering, interactive status/cancel, real node-pty authorization-link detection and redaction, and Host request validation, preference allow-list and task lifecycle.
 - Added optional networked `npm run test:live` (`test/live-evidence.mjs`) for a pinned real npmjs archive covering download, registry signature and Sigstore/SLSA provenance. The default offline suite needs no external network, and acceptance scripts are excluded from the published npm package.
 
+### Verification status
+
+- `1.2.0` passes the local and networked evidence tests above, but **real `npm_release` publishing had not completed end-to-end when this record was written**: publishing requires the account holder to approve npm web 2FA. The interactive attempt timed out after about four minutes with `outcome-unknown`; the registry still has no `1.2.0` and `latest` remains `1.1.2`. Do not treat the green local suite as proof of publication or of the interactive authorization entry working through the real DSH tool call. That path needs review and a human-authorized end-to-end acceptance before publishing.
+
 ## [1.1.2] - 2026-12-27
 
 ### Fixed
