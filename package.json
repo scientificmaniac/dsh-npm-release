@@ -1,6 +1,6 @@
 {
   "name": "dsh-npm-release",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "DSH npm 发布插件，支持工作区检查、包外打包、交互式 2FA、OIDC、暂存发布、回执对账与压缩包校验。",
   "keywords": [
     "dsh",

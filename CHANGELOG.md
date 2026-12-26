@@ -3,6 +3,20 @@
 本插件的所有重要改动记录在这里。格式参照 [Keep a Changelog](https://keepachangelog.com/)，
 版本号遵循 [Semantic Versioning](https://semver.org/)。
 
+## [1.1.2] - 2026-12-27
+
+### 修正
+
+- **真实 npm 在 CI 环境下提前退出，交互授权无法完成。** 1.1.1 解决了授权链接提取后，
+  GitHub Actions 的 Node 20 仍失败：`npm-run` 强制设置 `npm_config_browser=false`，
+  而 npm-profile 等待浏览器确认的 retry 定时器是 unref 的；没有 readline 提示挂住事件循环时，
+  npm 会在授权完成前打印 `Exit handler never called!` 并以 0 退出。现在不再覆盖
+  `npm_config_browser`，保留 PTY 的交互提示来维持事件循环；插件不发送 Enter，不会自动打开浏览器，
+  确认后的 AbortSignal 会关闭提示并正常退出。用 Node 20.20.2 + npm 10.8.2 在
+  `CI=true` / `GITHUB_ACTIONS=true` 下复现并通过。
+- 该问题在 1.1.0 与 1.1.1 的 Windows `/ Linux Node 20` CI 中均存在；1.1.0/1.1.1 的已发布 tarball
+  不修改，请使用 1.1.2 或更新版本。
+
 ## [1.1.1] - 2026-12-27
 
 ### 修正

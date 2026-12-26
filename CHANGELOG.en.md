@@ -4,6 +4,13 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 This is the English counterpart of [CHANGELOG.md](CHANGELOG.md); the Chinese file is authoritative when wording differs.
 
+## [1.1.2] - 2026-12-27
+
+### Fixed
+
+- **Real npm exited early under CI environments, so interactive authorization could not finish.** After 1.1.1 restored URL extraction, GitHub Actions on Node 20 still failed: `npm-run` forced `npm_config_browser=false`, while npm-profile waits for browser confirmation using an unref'd retry timer. With no readline prompt keeping the event loop alive, npm printed `Exit handler never called!` and exited 0 before authorization completed. `npm_config_browser` is no longer overridden; the PTY prompt keeps the loop alive. The plugin never sends Enter, so it does not open a browser itself, and the AbortSignal closes the prompt after confirmation. Reproduced and fixed on Node 20.20.2 with npm 10.8.2 under `CI=true` / `GITHUB_ACTIONS=true`.
+- This affected the published 1.1.0 and 1.1.1 tarballs on Windows/Linux Node 20 CI; those versions are immutable. Use 1.1.2 or newer.
+
 ## [1.1.1] - 2026-12-27
 
 ### Fixed
