@@ -3,6 +3,22 @@
 本插件的所有重要改动记录在这里。格式参照 [Keep a Changelog](https://keepachangelog.com/)，
 版本号遵循 [Semantic Versioning](https://semver.org/)。
 
+## [1.1.1] - 2026-12-27
+
+### 修正
+
+- **Windows + Node 20/22 的实时授权链接提取失败。** ConPTY 会在 URL 后立即注入
+  `ESC ] 0 ; <可执行文件路径> BEL` 窗口标题，旧版 `stripVTControlCharacters`
+  在 Node 20/22 上不清除 OSC，标题粘住链接，`onAuthRequired` 永远不触发；窗口标题里的
+  本机路径还可能进入未脱敏文本。现在 `publish-runner` 先剥离 OSC（BEL/ST 与 C1 形式）
+  再做 VT 清洗、链接提取和脱敏。这是 1.1.0 的发布后 CI 在 Windows Node 20/22/24 上暴露的问题。
+
+### 测试
+
+- 新增 OSC 标题、ST 终止、无控制序列三类单测，防止实时链接再次被终端序列破坏。
+- 「超时后确认可见」集成测试的命令超时仍为 450ms，但 registry 确认窗口由 140ms 放宽到 3000ms，
+  消除 CI 负载下首个查询尚未返回就超时的假失败。
+
 ## [1.1.0] - 2026-12-27
 
 - 支持工作区、版本预览、交互式人工授权、OIDC、来源证明参数和暂存管理。

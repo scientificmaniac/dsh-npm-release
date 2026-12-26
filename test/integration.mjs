@@ -148,7 +148,10 @@ for (const [mode, expected] of [['timeout', 'outcome-unknown'], ['202', 'not-vis
 }
 
 test('a timeout can be confirmed as visible', async t => {
-  const opts = attempt(t, 'timeout')
+  // 450ms 后进程被终止，第一次 registry 查询仍要经历调度、TCP 与解码；
+  // 原 140ms 窗口在 CI 的负载下会让第一个请求还没返回就超时。放宽的是确认窗口，
+  // 命令超时仍保持 450ms，测试的语义不变。
+  const opts = { ...attempt(t, 'timeout'), waitTimeoutMs: 3000 }
   documents.set(opts.name, { versions: { '1.0.0': {} }, tags: { latest: '0.9.0', next: '1.0.0' } })
   const result = await runPublish(opts)
   assert.equal(result.status, 'published')

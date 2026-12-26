@@ -4,6 +4,16 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 This is the English counterpart of [CHANGELOG.md](CHANGELOG.md); the Chinese file is authoritative when wording differs.
 
+## [1.1.1] - 2026-12-27
+
+### Fixed
+
+- **Live authorization links were lost on Windows with Node 20/22.** ConPTY inserts an OSC window-title sequence (`ESC ] 0 ; <executable path> BEL`) immediately after the URL. `stripVTControlCharacters` on Node 20/22 does not remove OSC, so the title was glued to the link, `onAuthRequired` never fired, and the local executable path could reach unredacted text. `publish-runner` now strips OSC (BEL/ST and C1 forms) before VT cleanup, URL extraction and redaction. This was exposed by the post-release CI for 1.1.0 on Windows Node 20/22/24.
+
+### Tests
+
+- Added unit coverage for BEL/ST-terminated OSC and plain text. Widened only the registry confirmation window of the timeout test from 140ms to 3000ms (the command timeout remains 450ms) so CI scheduling cannot turn the first poll into a false failure.
+
 ## [1.1.0] - 2026-12-27
 
 - Added workspaces, release previews, interactive authorization, OIDC, provenance flags and staging helpers.

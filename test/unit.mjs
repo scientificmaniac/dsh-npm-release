@@ -14,6 +14,7 @@ import { describeSpawnError, locateNpm, runCommand } from '../lib/npm-run.js'
 import { scanForLeaks, mask, isPlaceholderPath, isSelfRuleFile } from '../lib/leak-check.js'
 import { sortFindings, isBlocking, describeReason, reason } from '../lib/reason.js'
 import { renderCheckReport, renderPublishResult, renderVerifyResult } from '../lib/render.js'
+import { stripTerminalControls } from '../lib/publish-runner.js'
 
 let passed = 0
 const failures = []
@@ -741,6 +742,16 @@ check('失效 token 的报告不说没有阻断', !blockedReport.includes('没�
 // 「没带凭据」与「凭据无效」必须能分开：前者是环境问题，后者是凭据问题。
 const noToken = inspectTokenScopes({ error: { code: 'E401', summary: '401 Unauthorized' } }, 'x')
 check('缺凭据与无效凭据的说明可区分', typeof noToken.error === 'string' && noToken.error.length > 0, noToken.error)
+
+// Windows ConPTY 会在 URL 后面直接注入 OSC 窗口标题。Node 20/22 的
+// stripVTControlCharacters 不清 OSC，必须自己先剥离，否则实时授权链接提取失败，
+// 而且窗口标题里的本机可执行文件路径会进入未脱敏文本。
+const oscTitle = 'https://www.npmjs.com/auth/cli/abc-123\x1b]0;C:\\Users\\dev\\node.exe\x07\r\n'
+const cleanedOsc = stripTerminalControls(oscTitle)
+equal('OSC 标题被清除且不影响授权 URL 提取', extractWebAuth(cleanedOsc).url, 'https://www.npmjs.com/auth/cli/abc-123')
+check('OSC 标题中的本机路径不残留', !cleanedOsc.includes('node.exe') && !cleanedOsc.includes('\x07'), JSON.stringify(cleanedOsc))
+equal('ST 终止的 OSC 同样被清除', stripTerminalControls('a\x1b]0;title\x1b\\b'), 'ab')
+equal('无控制序列的文本原样保留', stripTerminalControls('plus@1.0.0\r\n'), 'plus@1.0.0\r\n')
 
 // ——————————————————————————————————————————————
 // 汇总
