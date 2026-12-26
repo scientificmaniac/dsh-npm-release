@@ -43,7 +43,8 @@ window.__ModuleLoader__.load({
           else if (decision) {
             select(null)
             setStages(list => list.filter(entry => entry.id !== id))
-            report(op === 'approve' ? t('审批已提交，请执行 verify。', 'Approval submitted. Run verify.') : t('已拒绝', 'Rejected'))
+            report((op === 'approve' ? t('审批已提交，请执行 verify。', 'Approval submitted. Run verify.') : t('已拒绝', 'Rejected')) +
+              (result.receiptError ? t(' 本地回执未更新，请勿重复操作。', ' Local receipt unchanged. Do not repeat the decision.') : ''))
           } else report(result.data)
         } catch (error) { report(error.message) }
         finally { setBusy(false) }

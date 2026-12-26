@@ -26,7 +26,7 @@ dsh plugin --profile desktop install .
 
 ## 当前源码的用法
 
-Node 建议使用 20.17 或更高版本。源码安装先运行 `npm ci`。普通发布无需 PTY，交互发布依赖可选的 `node-pty`。在 DSH 设置 → npm 发布中设置语言、默认 tag、访问级别及交互模式，查看当前任务、授权链接和取消按钮。快捷命令为 `/npm-release status`。
+Node 建议使用 20.17 或更高版本。源码安装先运行 `npm ci --include=optional`；可选的 `node-pty` 用于交互式 PTY 发布，可选的 `sigstore` 用于来源证明校验，普通发布与仅校验 registry 签名不需要它们。在 DSH 设置 → npm 发布中设置语言、默认 tag、访问级别及交互模式，查看当前任务、授权链接和取消按钮。快捷命令为 `/npm-release status`。
 
 | npm_release 动作 | 行为 |
 |---|---|
@@ -35,7 +35,7 @@ Node 建议使用 20.17 或更高版本。源码安装先运行 `npm ci`。普�
 | pack | 在包外预览 npm 清单，不执行生命周期脚本 |
 | publish | 打包、扫描并提交同一份 tgz，随后查 registry。先试 `dry_run: true` |
 | stage | 调用 npm stage publish。人工核对后按结果运行 npm stage approve，再 verify |
-| verify | 核对版本、tag、回执和本地包。可指定 `expected_integrity`、`download` 比较 SHA-512 和逐文件哈希 |
+| verify | 核对版本、tag、回执和本地包。可指定 `expected_integrity`、`download` 比较 SHA-512 和逐文件哈希；可用 `verify_signatures`、`verify_provenance` 分别验收真实签名和来源证明 |
 | release | 默认预览版本提升和 CHANGELOG。实际写入需 `dry_run: false` 和 `permissions.release` |
 
 ```json
@@ -44,22 +44,24 @@ Node 建议使用 20.17 或更高版本。源码安装先运行 `npm ci`。普�
 {"action":"release","bump":"prerelease","preid":"rc"}
 ```
 
-包目录默认取会话 cwd。批量可用 `workspace` 名称或路径数组及 `include_workspace_root`，按依赖排序。失败后用 `resume: true` 跳过已可见版本。以 registry 版本清单或身份与摘要可核对的单版本接口为准。遇到 `outcome-unknown` 或 `not-visible` 先 verify，不要重发。确认确未上传后才可指定原 `retry_attempt`。回执按源、包名和版本保存在 `~/.dsh/npm-release`，不含 token 和授权 URL。进程退出后可复查结果，不能恢复已经结束的终端。
+包目录默认取会话 cwd。批量可用 `workspace` 名称或路径数组及 `include_workspace_root`，按依赖排序。失败后用 `resume: true` 跳过已可见版本。以 registry 版本清单或身份与摘要可核对的单版本接口为准。遇到 `outcome-unknown`、`not-visible`、`needs-authorization` 或 `authorization-timeout` 先核验，不要重发。只有在人工确认原尝试确实没有上传后，才可指定原 `retry_attempt`。回执按源、包名和版本保存在 `~/.dsh/npm-release`（可用 `stateDir` 覆盖），不含 token 和授权 URL。进程退出后可复查结果，不能恢复已经结束的终端。
 
 ### 配置和边界
 
 - 目标源依次取调用参数、publishConfig、scope、插件 registry、npm 配置、官方源。已知全局安装镜像默认跳过。tag 和 access 优先取调用参数、publishConfig，再取插件配置。支持项目、用户、全局 npmrc 及环境变量展开、Basic、客户端证书。裸 NODE_AUTH_TOKEN、NPM_TOKEN 和 DSH credentialRef 绑定插件配置的源，默认官方源。
-- `interactive: true` 在 PTY 中等待本人浏览器确认。不要向模型提供 OTP。CI 可选 `auth_mode: "oidc"` 禁用静态凭据，按 [npm 文档](https://docs.npmjs.com/trusted-publishers/) 配置信任。需要 Node ≥ 22.14、npm ≥ 11.5.1。可选 `provenance` 或 `provenance_file`，两者互斥。verify 默认展示证明和签名元数据；传 `verify_signatures` 可独立验证 registry 签名，传 `verify_provenance` 可校验 Sigstore/SLSA 来源证明。
-- Loader 支持 timeoutMs、verifyTimeoutMs、verifyIntervalMs、cacheDir（包外）、stateDir、proxy（HTTP、HTTPS、SOCKS 或 off）、allowDirectFallback、tls（cafile、certfile、keyfile、strictSSL）、budgets（size、unpackedSize、file、fileCount，大小单位为字节）、versionStrategy（independent 或 shared）。
+- `interactive: true` 在 PTY 中等待本人浏览器确认。不要向模型提供 OTP。CI 可选 `auth_mode: "oidc"` 禁用静态凭据，按 [npm 文档](https://docs.npmjs.com/trusted-publishers/) 配置信任。需要 Node ≥ 22.14、npm ≥ 11.5.1。可选 `provenance` 或 `provenance_file`，两者互斥。verify 默认展示证明和签名元数据；传 `verify_signatures` 可独立验证 registry 签名，传 `verify_provenance` 需安装可选的 `sigstore`，校验真实透明日志、证书链与 SLSA 来源证明。
+- Loader 支持 timeoutMs、authTimeoutMs、verifyTimeoutMs、verifyRetryMs、verifyIntervalMs、followTimeoutMs、autoReconcile、sigstoreOffline、registryKeys、cacheDir（包外）、stateDir、smokeCacheDir（包外）、proxy（HTTP、HTTPS、SOCKS 或 off）、allowDirectFallback、tls（cafile、certfile、keyfile、strictSSL）、budgets（size、unpackedSize、file、fileCount，大小单位为字节）、permissions、versionStrategy（independent 或 shared）。
 - 先构建产物。插件默认禁用打包和发布脚本。仅在受信项目配置 `beforePack` 命令数组。发布默认完整检查，`skip` 仅影响 check。显式 `skip_check` 会关闭发布前检查。
 - `permissions.publish: false` 关闭发布与暂存。release 的 commit、git_tag、push、github_release 需逐项开启，推送与 GitHub Release 另需 permissions.push 和 permissions.githubRelease。推送目标默认 origin，可用 `git_remote` 或 `config.gitRemote` 改为其它 github.com 远端；GitHub Release 使用 gh。
 - 下载限制在同源同路径下，最大 64 MiB。smoke 为禁用脚本的离线安装，依赖不可用时会失败。load 执行第三方代码，需要 permissions.load 和预期哈希。
-- `npm test` 运行单元、回环测试源集成、图标与真实打包自检。
+- `npm test` 运行单元、回环测试源集成、新增功能定向测试、图标与真实打包自检。`npm run test:live` 联网对 npmjs 上固定版本的真实归档执行签名与 Sigstore 来源证明验收，默认测试不依赖外网。
 
-### 授权与对账（1.1.0，2026-12-27）
+### 授权、对账与证据（1.2.0，2026-12-27）
 
-- 交互发布遇到网页 2FA 时，普通工具调用先返回短时本机入口和 `task_id`，请在运行 DSH 的电脑上打开并本人确认。也可在设置页确认。原进程继续等待，使用 `status` 或 `cancel` 携带任务 ID 查询或取消。完成后结果保留 15 分钟。Host 注入实时授权回调时沿用同步等待。切勿分享入口或重复提交。
-- `verify` 默认最多查 3 轮。设置 `wait_ms: 180000` 可等待 3 分钟，0 表示只查询一轮。版本已可见与 tag 已更新分别呈现。匹配的待定回执自动更新。外部 CLI 发布如无回执，可传 `adopt_external: true` 和可信的 `expected_integrity` 或使用本地同版打包摘要。
-- `stage_list` 查询暂存项。使用 `stage_id` 调用 `stage_view`、`stage_download` 或 `stage_reject`。下载到 stateDir/downloads，不覆盖已有文件。拒绝仅提供人工命令，永久删除前务必核对。
-- Loader 明确值优先于网页偏好。可配置 networkTimeoutMs、authTimeoutMs、verifyRetryMs 和已预热的包外 smokeCacheDir。代理失败默认不直连。仅支持文中列出的 npmrc 子集。离线依赖缺失会计入失败。
-- release 遇到不兼容的未选中引用或特殊内部依赖范围会阻断写入。它同步 manifest 及现有锁文件对应条目，不会重新安装。写文件阶段出错尝试恢复，Git 步骤失败后请按输出核对 HEAD、tag 和远端状态，勿重复提升版本。
+- **交互式授权**：直接发布和暂存遇到网页 2FA 时，普通工具调用先返回短时本机入口及 `task_id`，不会把 npm 授权 URL 写入工具历史、回执或模型输出。请在运行 DSH 的电脑上打开入口并本人确认，也可在设置页查看实时进度与取消。原 PTY 任务继续持有锁并等待；用 `status` / `cancel` 携带任务 ID 跟进，结果保留 15 分钟。Host 提供实时授权回调时沿用同步等待。授权会话超时为 `authorization-timeout`；旧入口在确认会话结束后失效，先核验再决定是否重新授权。
+- **验证等待与待定**：未确认版本默认最多等待 `360000` ms（约每 5 秒查询），可用 `wait_ms`（上限 600000 ms）或 `verifyRetryMs` 调整，0 只查一次。`follow: true` 需显式版本且不能同时给 `wait_ms`，默认预算 `followTimeoutMs = 1800000`（30 分钟），默认间隔 10 秒、最少 2 秒。已有 `published` 回执或仅本地比对且包名不同的快捷场景不等待。未确认时 `pending: true`，输出续查调用，不表示失败或已发布。版本可见与目标 tag 已传播分开判定。
+- **registry 与回执对账**：HTTP 202 表示源仍在处理（`not-visible` / `processing`），不是未知或失败。版本清单与单版本端点按名称、版本和 SHA-512 核对，摘要冲突判未知；401/403/冲突/连续未知快速收敛。`status` 与设置页轮询会主动核验待定回执，仅当版本可见、tag 匹配且摘要严格一致时确认 `published`；`autoReconcile: false` 可关闭自动对账。外部 CLI 发布可传 `adopt_external: true` 与可信的 `expected_integrity`（或同版本本地摘要）建立回执。
+- **来源证据**：`verify_signatures` 用 Node crypto 校验 registry 对 `name@version:integrity` 的 ECDSA P-256 签名；`verify_provenance` 使用可选的 `sigstore` 4.x 校验透明日志、证书与 in-toto SLSA 证明的 subject/predicate/摘要。每条证据明确返回 `verified`、`unavailable`（缺依赖、缺证据、TUF/网络/响应不可用）或 `invalid`（存在但验签或绑定失败）。两种失败均使 `ok: false`，且阻止后续 smoke/load 与回执确认。`sigstoreOffline: true` 仅使用已有 TUF 缓存并强制缓存模式，首次仍需联网预热。`npm run test:live` 是本机可复跑的联网真实验收。
+- **暂存审阅**：`stage_list` 查询暂存项，使用 `stage_id` 调用 `stage_view`、`stage_download` 或 `stage_reject`。下载到 stateDir/downloads，不覆盖已有文件。模型调用的 `stage_reject` 只显示人工删除命令；设置页只有在显式配置 `permissions.stageManage: true`（且未禁用发布权限）、严格 HTTPS 非镜像源、请求确认串匹配并回读校验名称/版本/tag/摘要后才允许本人批准或拒绝，并把 `staged` 决策更新为 `not-visible` 或 `rejected`。
+- **偏好与安全边界**：Loader 明确值锁定并优先于设置页偏好；页面只能保存 locale、interactive、tag、access，不能改权限、源或凭据。代理失败默认不直连；仅支持文中列出的 npmrc 子集。离线 smoke 缺依赖会计入失败。回执和状态页不返回 token、授权链接或完整凭据。
+- **发布与 release**：上传后若 registry 摘要缺失或与上传包不一致，回执保持未确认，不报成功。release 支持 `resume_head` 从已创建的提交继续打 tag、推送或创建 GitHub Release；推送为显式提交 SHA 与 tag 的原子推送并复核远端分支、tag、GitHub Release 非草稿状态，不盲目重推。遇到不兼容的未选中引用或特殊内部依赖范围会阻断写入；它同步 manifest 及现有锁文件条目，不会重新安装。写文件阶段出错尝试恢复，Git 步骤失败后按输出核对本地与远端状态，勿重复提升版本。

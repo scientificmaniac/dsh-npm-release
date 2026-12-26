@@ -16,10 +16,10 @@ const parameters = {
   properties: {
     action: { enum: actions, type: 'string', description: 'release prepares versions and changelogs locally (preview by default). stage requests human approval. verify never uploads.' },
     task_id: text, stage_id: text,
-    follow: { ...flag, description: 'Keep verifying the exact version and tag until visible or cancelled. Omit wait_ms.' },
+    follow: { ...flag, description: 'Follow the exact version and tag until visible, cancelled or followTimeoutMs (default 30 minutes). Omit wait_ms.' },
     verify_signatures: { ...flag, description: 'Require registry signature verification and a matching downloaded archive.' },
     verify_provenance: { ...flag, description: 'Require Sigstore verification of SLSA provenance for the exact archive.' },
-    wait_ms: { type: 'integer', minimum: 0, maximum: 600000, description: 'Bounded verification retry window.' },
+    wait_ms: { type: 'integer', minimum: 0, maximum: 600000, description: 'Retry budget, normally 360000 ms for unconfirmed versions. Set 0 for one lookup.' },
     adopt_external: { ...flag, description: 'Create a receipt for an externally published version after confirming its SHA-512.' },
     package_dir: { ...text, description: 'Defaults to the session workspace. Relative paths resolve there.' },
     registry: text, proxy: { ...text, description: 'HTTP(S) or SOCKS proxy, or off.' },

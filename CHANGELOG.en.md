@@ -4,6 +4,26 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 This is the English counterpart of [CHANGELOG.md](CHANGELOG.md); the Chinese file is authoritative when wording differs.
 
+## [1.2.0] - 2026-12-27
+
+### Added
+
+- **Real provenance and signature checks.** Added optional `sigstore ^4.1.1`. `verify_provenance` uses `sigstore.createVerifier({ tlogThreshold: 1, retry: 0, timeout: 10000, tufForceCache })` to verify transparency logs, certificate chains and the SLSA predicate, PURL and digest; `verify_signatures` keeps using Node crypto for the registry ECDSA P-256 signature. Evidence now reports `verified`, `unavailable` or `invalid`. Both failure kinds make `verify.ok=false`, block smoke/load and receipt confirmation, and are no longer reported as download failures or success. Added pinned `registryKeys` and `sigstoreOffline` for a warmed TUF cache.
+- **Accurate visibility and active reconciliation.** Registry HTTP 202 is treated as processing (`not-visible`); a same-origin version endpoint fills in metadata for a newly visible version, and receipt confirmation waits until the target tag propagates. `reconcileAttempt` lets status and the settings page reconcile pending receipts only for the matching registry, with a valid full SHA-512 and tag. Set `autoReconcile: false` to disable it. Receipt states now include staged, awaiting human authorization, authorization timeout and rejected.
+- **Authorization that can be followed or cancelled.** Ordinary tool calls encountering npm web 2FA return a local temporary entry and `task_id`; raw npm authorization URLs are excluded from tool history, receipts and model output while the PTY task keeps its lock and waits. status/cancel follow background publish and stage tasks and include surviving detached workers. Old entries stop working when the browser session ends. Added recoverable `authorization-timeout` rendering.
+- **Safer publishing and recovery.** A missing or mismatched registry digest no longer reports success; the receipt stays unconfirmed. release adds `resume_head`, atomic non-force push of the explicit commit SHA and tag, post-push verification of the remote branch, tag and a non-draft GitHub Release, and rejection of a wrong parent or changed tag.
+- **Staged decisions in settings.** An operator can approve or reject only with explicit `permissions.stageManage: true`, publishing not disabled, strict HTTPS to a non-mirror, the matching confirmation phrase and verified read-back of name, version, tag and digest. Decisions update receipts; model tools still never delete staged releases.
+
+### Changed
+
+- Unconfirmed verify now waits **360000 ms** by default (about every 5 seconds) instead of 3 rounds / 180000 ms. `follow: true` follows up to `followTimeoutMs`, default **1800000 ms (30 minutes)**, polling every 10 seconds by default with a 2-second floor. Confirmed receipts and local-only comparisons against a different package name use a zero wait; `wait_ms: 0` requests one lookup. Pending results include a follow-up call and do not mean failure or publication.
+- Loader values are locked over saved page preferences; only `locale`, `interactive`, `tag` and `access` can be persisted from the page. Chinese and English READMEs document `followTimeoutMs`, `verifyRetryMs`, `autoReconcile`, `sigstoreOffline`, `registryKeys`, the new states and the 1.2.0 publish, stage and recovery behavior.
+
+### Tests
+
+- Added 17 targeted cases in `test/features.test.mjs` and wired them into `npm test`: 202 pending and tag propagation, same-origin endpoint completion and conflict fast-fail, verification budgets, receipt confirmation/reconciliation, staged decisions, real ECDSA signatures and the three evidence states, pending/failure rendering, interactive status/cancel, real node-pty authorization-link detection and redaction, and Host request validation, preference allow-list and task lifecycle.
+- Added optional networked `npm run test:live` (`test/live-evidence.mjs`) for a pinned real npmjs archive covering download, registry signature and Sigstore/SLSA provenance. The default offline suite needs no external network, and acceptance scripts are excluded from the published npm package.
+
 ## [1.1.2] - 2026-12-27
 
 ### Fixed

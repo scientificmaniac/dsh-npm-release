@@ -3,6 +3,26 @@
 本插件的所有重要改动记录在这里。格式参照 [Keep a Changelog](https://keepachangelog.com/)，
 版本号遵循 [Semantic Versioning](https://semver.org/)。
 
+## [1.2.0] - 2026-12-27
+
+### 新增
+
+- **真实来源证明与签名验收。** 新增可选依赖 `sigstore ^4.1.1`；`verify_provenance` 通过 `sigstore.createVerifier({ tlogThreshold: 1, retry: 0, timeout: 10000, tufForceCache })` 校验透明日志、证书链与 SLSA 证明的 PURL/摘要/predicate，`verify_signatures` 继续用 Node crypto 校验 registry 的 ECDSA P-256 签名。证据明确区分 `verified`、`unavailable`、`invalid`；不可用和无效都会让 `verify.ok=false`，阻止 smoke/load 与回执确认，不再混为下载失败或成功。支持 `registryKeys` 固定公钥与 `sigstoreOffline` 强制已预热 TUF 缓存。
+- **真实可见性与主动对账。** 注册表 HTTP 202 作为处理中 `not-visible`；通过同源单版本端点补全新增版本的摘要，版本可见后再等待目标 tag 传播。`reconcileAttempt` 让 `status` 与设置页按同源、有效期、完整 SHA-512 和 tag 对账 pending 回执；可设 `autoReconcile: false`。回执新增暂存/等待本人授权/授权超时/拒绝等状态，决策回执可查。
+- **可跟进、可取消的授权。** 普通工具调用遇到 npm 网页 2FA 时先返回带 `task_id` 的本机临时入口，不把 npm 授权 URL 放进工具历史、回执或模型输出；原 PTY 进程继续持有锁等待。`status` / `cancel` 可跟进后台的发布与暂存任务，并合并进程退出后仍存活的进程状态；旧入口在授权会话结束后失效。新增 `authorization-timeout` 状态与可恢复提示。
+- **更安全的发布与恢复。** 上传后 registry 摘要缺失或与上传包不一致时不再报成功，回执保持未确认。release 增加 `resume_head`、显式提交 SHA 的非强推原子推送、推送后复核远端分支/tag/GitHub Release 非草稿状态，并拒绝从错误父提交或变化的标签恢复。
+- **设置页暂存决策。** 仅在显式 `permissions.stageManage: true`、发布权限未关闭、严格 HTTPS 非镜像源、带匹配确认串并回读核对名称/版本/tag/摘要后，本人可在设置页批准或拒绝暂存；决策写入回执，模型工具仍不提供自动删除。
+
+### 变更
+
+- `verify` 未确认版本默认等待由 3 轮 / 180000 ms 调整为 **360000 ms**（约每 5 秒查询）；`follow: true` 可跟随至 `followTimeoutMs`，默认 **1800000 ms（30 分钟）**，默认间隔 10 秒且不少于 2 秒。已确认回执或仅本地比对且包名不同的快捷场景不等待；`wait_ms: 0` 只查一次。待定结果渲染续查调用，不表示失败或已发布。
+- 配置、权限和偏好边界写清：Loader 明确值锁定并覆盖页面偏好；页面仅可保存 `locale`、`interactive`、`tag`、`access`。新增 `followTimeoutMs`、`verifyRetryMs`、`autoReconcile`、`sigstoreOffline`、`registryKeys` 等配置说明；中英文 README 同步 1.2.0 的检查、验证、暂存、发布与恢复行为。
+
+### 测试
+
+- 新增 `test/features.test.mjs` 的 17 个定向用例，并接入 `npm test`：覆盖 202 待定与标签传播、单版本端点补全/冲突快退、验证预算、回执确认与对账、暂存决策、真实 ECDSA 签名与证据三态、pending/证据失败渲染、交互任务查询/取消、真实 node-pty 授权链接识别与脱敏、Host 请求校验/偏好白名单/任务生命周期。
+- 新增 `npm run test:live`（`test/live-evidence.mjs`）：联网对 npmjs 的固定公开版本执行真实归档下载、registry 签名和 Sigstore/SLSA 证明验收；默认离线测试不依赖外网。新增验收脚本不进入 npm 发布包。
+
 ## [1.1.2] - 2026-12-27
 
 ### 修正
