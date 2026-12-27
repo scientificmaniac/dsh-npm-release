@@ -4,6 +4,29 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 This is the English counterpart of [CHANGELOG.md](CHANGELOG.md); the Chinese file is authoritative when wording differs.
 
+## [1.3.0] - 2026-12-27
+
+### Added
+
+- **Token management in the settings page.** The settings page gains a Tokens tab that shows the bound registry and lets you add, test, enable, disable, replace and remove npm publishing tokens. One token is active per registry at a time and takes effect on the next operation; replacing keeps the active state and assigns a new ID so stale page actions for testing, switching or removing fail; removing requires a matching confirmation phrase. Tokens are stored only in a separate DSH credential record per registry; the page cannot read saved secrets, and they are never written to ordinary preferences, persistent browser storage or the original npmrc.
+- **Read-only identity test.** Testing a token queries `/-/whoami` on the bound registry without saving the draft; saving does not contact the registry, and the registry response body is never forwarded. A verified identity does not prove write access to a package. Only HTTPS non-mirror registries with strict TLS verification are accepted.
+- **Credential resolution order.** An active DSH token applies only to the exact trusted HTTPS registry (including port and path) and takes priority over npmrc and environment variables; Loader `credentialRef` and OIDC still take precedence. Managed tokens require strict TLS: project npmrc cannot inject a custom CA, disable TLS or supply client certificates for them.
+
+### Changed
+
+- The Host adds a same-origin, owner-only `/npm-release/token` route. It rejects cross-site requests, arbitrary registries, weak TLS, mirrors, and Loader-locked credentials or OIDC. Failures never return raw registry errors or secrets.
+- Settings page requests use `mode: 'same-origin'` and `redirect: 'error'`; added responsive styles for the token list and form.
+
+### Tests
+
+- Added 3 targeted cases (27 feature tests total) covering credential record save, switch, disable, replace, remove and resolution order; rejection of unauthorized, cross-site, arbitrary-registry, weak-TLS, mirror and Loader overrides; and read-only whoami tests that neither save drafts nor leak response bodies.
+- Local Windows / Node.js 26: `npm test` passes (unit assertions, 23 loopback integration cases, 27 targeted feature cases, icon and real packaging checks).
+
+### Verification
+
+- Local Windows / Node.js 26: `npm test` and `npm run check` pass; the `npm pack` manifest has 39 files, about 142.3 kB.
+- After publication, GitHub Actions runs on Ubuntu and Windows for Node.js 20, 22, 24 and 26.
+
 ## [1.2.1] - 2026-12-27
 
 ### Fixed

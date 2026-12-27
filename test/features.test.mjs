@@ -8,6 +8,8 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
+import https from 'node:https'
+import { resolveSettings } from '../lib/config.js'
 import { once } from 'node:events'
 import { Readable } from 'node:stream'
 import { createHash, generateKeyPairSync, randomUUID, sign as signData } from 'node:crypto'
@@ -796,6 +798,168 @@ test('stage: a changed digest blocks approval and a zero exit alone cannot confi
   assert.equal((await request('approve')).data.data, 'approve')
   assert.match((await request('reject')).data.error, /unconfirmed/)
   assert.equal(await readFile(log, 'utf8'), 'view\nview\napprove\nview\nreject\n')
+})
+
+function mockTokenStore() {
+  const records = new Map()
+  return {
+    records,
+    async readRecord(key) { return records.get(key) },
+    async modifyRecord(key, update) {
+      const result = await update(records.get(key))
+      records.set(key, result)
+      return result
+    },
+  }
+}
+
+function tokenEndpoint(credentials, config = {}) {
+  let handler
+  connectHost({
+    get: key => key === 'credentials' ? credentials : undefined,
+    effect(fn) { fn() },
+    inject(keys, apply) {
+      apply({ effect(fn) { fn() }, webServer: { register(route) { handler = route.handler } }, connection: {} })
+    },
+  }, { stateDir: stateDir('tokens'), proxy: 'off', autoReconcile: false, ...config })
+  return async (payload, { action = 'token', site = 'same-origin', kind = 'owner' } = {}) => {
+    const req = Object.assign(Readable.from([JSON.stringify(payload)]), {
+      method: 'POST', url: '/npm-release/' + action,
+      headers: { 'content-type': 'application/json', 'sec-fetch-site': site },
+    })
+    const res = { writeHead(code) { this.code = code }, end(text) { this.body = JSON.parse(text) } }
+    await handler(req, res, { principal: { kind }, signal: new AbortController().signal })
+    return res
+  }
+}
+
+test('Token 管理只修改插件自己的凭据，切换、停用、替换、移除立即作用于下一次解析', async () => {
+  const credentials = mockTokenStore()
+  const registry = 'https://registry.npmjs.org'
+  const request = tokenEndpoint(credentials)
+  const dir = stateDir('resolve-token')
+  await mkdir(dir)
+  const env = { NPM_TOKEN: 'env-value', npm_config_userconfig: path.join(dir, 'user'), npm_config_globalconfig: path.join(dir, 'global') }
+  const file = path.join(dir, '.npmrc')
+  const original = '//registry.npmjs.org/:_authToken=npm_' + 'c'.repeat(36)
+  await writeFile(file, original)
+  const resolve = (args = {}, config = {}) => resolveSettings({ dir, config: { proxy: 'off', ...config }, credentials, env, args })
+  const first = 'npm_' + 'a'.repeat(36)
+  const second = 'npm_' + 'b'.repeat(36)
+  async function run(op, options = {}) {
+    const result = await request({ op, registry, ...options })
+    assert.equal(result.code, 200)
+    assert.doesNotMatch(JSON.stringify(result.body), /npm_[a-z]{30}/)
+    return result.body
+  }
+  assert.equal((await run('list')).items.length, 0)
+  const created = await run('save', { token: first, name: '个人发布', activate: true })
+  const id = created.items[0].id
+  assert.equal(created.active, id)
+  assert.deepEqual(Object.keys(created.items[0]).sort(), ['id', 'name', 'updated'])
+  assert.match([...credentials.records.keys()][0], /^npm-release\/registry-[a-f0-9]+$/)
+  assert.equal((await resolve()).network.authorization, 'Bearer ' + first)
+  assert.equal((await resolve({ auth_mode: 'oidc' })).token, undefined)
+  assert.equal((await resolve({ registry: registry + '/other' })).authMode, 'npmrc')
+  assert.equal((await resolve({ registry: 'https://other.invalid' })).token, undefined)
+  credentials.resolve = async () => ({ value: 'loader-value' })
+  assert.equal((await resolve({}, { credentialRef: 'LOCKED' })).token, 'loader-value')
+  assert.equal((await run('save', { token: first, name: 'same' })).code, 'duplicate')
+  assert.equal((await run('save', { token: second, name: 'stale', activate: true })).code, 'changed')
+  const added = await run('save', { token: second, name: '团队' })
+  assert.equal(added.active, id)
+  const other = added.items[1].id
+  await run('activate', { id: other })
+  assert.equal((await resolve()).token, second)
+  assert.equal((await run('disable', { id })).code, 'changed')
+  await run('disable', { id: other })
+  assert.equal((await resolve()).authMode, 'npmrc')
+  await run('activate', { id })
+  const rotated = await run('save', { id, token: 'npm_' + 'd'.repeat(36), name: '个人发布' })
+  assert.notEqual(rotated.active, id)
+  assert.equal(rotated.active, rotated.items[0].id)
+  assert.equal((await run('activate', { id })).code, 'changed')
+  assert.equal((await run('remove', { id: rotated.active })).code, 'confirmation')
+  const removed = await run('remove', { id: rotated.active, confirm: 'remove ' + rotated.active })
+  assert.equal(removed.active, null)
+  assert.equal(removed.items.length, 1)
+  assert.equal((await resolve()).authMode, 'npmrc')
+  assert.equal(await readFile(file, 'utf8'), original)
+  assert.doesNotMatch(JSON.stringify((await request({}, { action: 'status' })).body), /npm_[a-z]{30}|个人发布|团队/)
+})
+
+test('Token 操作拒绝未授权、跨站、任意源、弱 TLS、镜像和 Loader 覆盖，失败不暴露原始错误', async () => {
+  const credentials = mockTokenStore()
+  const registry = 'https://registry.npmjs.org'
+  const request = tokenEndpoint(credentials)
+  const token = 'npm_' + 'm'.repeat(36)
+  const save = { op: 'save', registry, token, name: 'demo', activate: true }
+  assert.equal((await request(save, { kind: 'guest' })).code, 403)
+  assert.equal((await request(save, { site: 'cross-site' })).code, 403)
+  assert.equal((await request({ ...save, registry: 'https://other.invalid' })).body.code, 'changed')
+  for (const value of ['', 'Bearer ' + token, 'npm_bad', token + '\nINJECT=1']) {
+    assert.deepEqual((await request({ ...save, token: value })).body, { code: 'format' })
+  }
+  assert.equal((await request({ ...save, name: token })).body.code, 'name')
+  for (const [config, code] of [[{ credentialRef: 'LOCKED' }, 'loader'], [{ authMode: 'oidc' }, 'oidc'],
+    [{ tls: { strictSSL: false } }, 'unsafe'], [{ registry: 'http://localhost' }, 'unsafe'],
+    [{ registry: 'https://registry.npmmirror.com' }, 'unsafe']]) {
+    const locked = tokenEndpoint(credentials, config)
+    const body = { ...save, registry: config.registry || registry }
+    assert.equal((await locked(body)).body.code, code)
+    assert.equal((await locked({ ...body, op: 'test' })).body.code, code)
+  }
+  assert.equal(credentials.records.size, 0)
+  assert.equal((await tokenEndpoint(undefined)(save)).body.code, 'unavailable')
+  const broken = tokenEndpoint({ ...credentials, async modifyRecord() { throw new Error(token) } })
+  assert.deepEqual((await broken(save)).body, { code: 'store' })
+  await request(save)
+  const dir = stateDir('managed-strict')
+  await mkdir(dir)
+  const options = { dir, credentials, config: { proxy: 'off' },
+    env: { npm_config_userconfig: path.join(dir, 'user'), npm_config_globalconfig: path.join(dir, 'global') } }
+  await writeFile(path.join(dir, '.npmrc'), 'strict-ssl=false')
+  await assert.rejects(resolveSettings(options), /strict TLS/)
+  await writeFile(path.join(dir, '.npmrc'), 'cafile=local-ca')
+  await assert.rejects(resolveSettings(options), /strict TLS/)
+})
+
+test('测试草稿及已保存 Token 只查询绑定源的 whoami，不保存草稿、不转发响应正文', async t => {
+  const registry = 'https://packages.invalid/team'
+  const credentials = mockTokenStore()
+  const dir = stateDir('test-identity')
+  await mkdir(dir)
+  const savedEnv = { ...process.env }
+  t.after(() => { process.env = savedEnv })
+  process.env.npm_config_userconfig = path.join(dir, 'no-user')
+  process.env.npm_config_globalconfig = path.join(dir, 'no-global')
+  const request = tokenEndpoint(credentials, { registry, stageDir: dir, tls: { strictSSL: true } })
+  const saved = 'sample-private-secret'
+  const draft = 'draft-private-secret'
+  const calls = []
+  let statusCode = 200, username = 'release-user'
+  t.mock.method(https, 'get', (url, options, callback) => {
+    calls.push({ url: url.href, header: options.headers.authorization })
+    const response = Readable.from([Buffer.from(JSON.stringify({ username, error: saved, token: draft }))])
+    Object.assign(response, { statusCode, headers: { location: 'https://other.invalid' } })
+    callback(response)
+    return response
+  })
+  const { active } = (await request({ op: 'save', registry, name: 'demo', token: saved, activate: true })).body
+  assert.equal(calls.length, 0)
+  const probe = async input => (await request({ op: 'test', registry, ...input })).body
+  assert.deepEqual(await probe({ token: draft }), { code: 'verified', username })
+  assert.deepEqual(await probe({ id: active }), { code: 'verified', username })
+  assert.deepEqual(calls, [draft, saved].map(token => ({ url: registry + '/-/whoami', header: 'Bearer ' + token })))
+  assert.equal(JSON.stringify([...credentials.records.values()]).includes(draft), false)
+  username = saved
+  assert.deepEqual(await probe({ id: active }), { code: 'unexpected' })
+  username = undefined
+  assert.deepEqual(await probe({ token: draft }), { code: 'unexpected' })
+  for (statusCode of [401, 403, 302]) assert.deepEqual(await probe({ id: active }), { code: 'rejected', status: statusCode })
+  assert.equal(calls.length, 7)
+  assert.equal((await probe({ id: active, token: draft })).code, 'changed')
+  assert.equal(calls.length, 7)
 })
 
 test('设置页兼容新版 DSH 鉴权，只接受宿主传入且仍有效的 owner Peer', async () => {

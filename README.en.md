@@ -26,7 +26,19 @@ Or pick this directory under **Settings → Plugins → Add plugin**. Then **res
 
 ## Current source
 
-Use Node 20.17 or newer. Run `npm ci --include=optional` before local installation. Optional `node-pty` enables interactive PTY publishing; optional `sigstore` enables provenance verification. Ordinary publishing and registry-signature-only checks do not need sigstore. Run `npm test` for unit, loopback integration, feature tests, icon and packaging checks, and `npm run test:live` for an explicit networked check of real registry and Sigstore evidence for a pinned public release. In DSH, npm release settings have three tabs: **Settings, Staging and Receipts**. Change language, tag, access or interactive mode, refresh status manually while the visible page polls automatically, monitor or cancel tasks, search receipts by package, version or tag and filter them by status. When the permissions below are granted and the security conditions hold, review and approve staged releases there. Use `/npm-release status` for the most recent attempt for this package and version.
+Use Node 20.17 or newer. Run `npm ci --include=optional` before local installation. Optional `node-pty` enables interactive PTY publishing and optional `sigstore` enables provenance verification. Ordinary publishing and registry-signature-only checks do not need sigstore. Run `npm test` for unit, loopback integration, feature tests, icon and packaging checks, and `npm run test:live` for an explicit networked check of real registry and Sigstore evidence for a pinned public release.
+
+DSH **npm release** has four tabs for Settings, Tokens, Staging and Receipts. Change language, tag, access or interactive mode, refresh status manually while the visible page polls automatically, monitor or cancel tasks, search receipts by package, version or tag and filter them by status. When the permissions below are granted and the security conditions hold, review and approve staged releases there. Use `/npm-release status` for the most recent attempt for this package and version.
+
+### Manage publishing tokens
+
+1. Open **Tokens**, check the bound registry and enter a short name. Paste the secret only into the password field. The default registry is `https://registry.npmjs.org`. Set a private registry through Loader.
+2. **Test token** checks the account with [npm whoami](https://docs.npmjs.com/cli/v11/commands/npm-whoami/) without saving the draft or uploading a package. Check [token permissions](https://docs.npmjs.com/about-access-tokens/) separately for package write access.
+3. **Save and enable** selects a token for the next operation. Additional tokens stay inactive while one is enabled. You can test, enable, disable, replace or remove individual entries. Replacement preserves active status. Disabling or removing the active entry restores normal credential lookup. Removing a local record does not revoke the remote token.
+
+This requires DSH credential records. Loader `credentialRef` and OIDC take precedence. The active token takes priority over npmrc and environment variables only for the exact configured HTTPS registry, including port and path. Keep strict TLS enabled and provide custom CAs as absolute paths in Loader `tls.cafile`.
+
+### Configuration and behavior
 
 The npm_release actions are status, check, pack, publish, stage, verify and release. Paths resolve against the session cwd. Build first. Packaging and publishing disable lifecycle scripts. An optional trusted beforePack argument array runs before a real upload. The exact scanned archive is submitted. Use dry_run for previews. Set permissions.publish to false to disable uploads.
 
@@ -36,7 +48,7 @@ The npm_release actions are status, check, pack, publish, stage, verify and rele
 - Select workspaces or a workspace array and optionally include_workspace_root. Resume skips visible versions. versionStrategy supports independent and shared versions.
 - Verify accepts tag, expected_integrity, download for SHA-512 and file diffs, smoke for offline installation without scripts, and load for trusted code with permissions.load and an expected digest. Plain verify reports signature and provenance metadata; verify_signatures and verify_provenance opt into actual verification.
 - Release previews bump and changelog updates. Writes require dry_run false and permissions.release. Enable commit, git_tag, push and github_release explicitly in order. The last two require permissions.push and permissions.githubRelease. The push remote defaults to origin and can be changed with git_remote or config.gitRemote; GitHub Release uses gh.
-- Loader options include cacheDir and smokeCacheDir outside the package, stateDir, proxy, allowDirectFallback, tls, budgets, timeoutMs, authTimeoutMs, verifyTimeoutMs, verifyRetryMs, verifyIntervalMs, followTimeoutMs, autoReconcile, sigstoreOffline, registryKeys and permissions. Explicit loader values are locked and override saved UI preferences; the settings page can only persist locale, interactive, tag and access.
+- Loader options include cacheDir and smokeCacheDir outside the package, stateDir, proxy, allowDirectFallback, tls, budgets, timeoutMs, authTimeoutMs, verifyTimeoutMs, verifyIntervalMs, followTimeoutMs, autoReconcile, sigstoreOffline, registryKeys and permissions. Explicit Loader values override saved UI preferences. Preferences store only locale, interactive, tag and access. DSH stores plugin tokens separately.
 
 ### Authorization, reconciliation and evidence (1.2.0, 2026-12-27)
 

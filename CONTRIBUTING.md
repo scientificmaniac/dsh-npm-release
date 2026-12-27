@@ -29,13 +29,14 @@ npm test
 | 路径 | 职责 |
 | --- | --- |
 | `index.js` | Host 入口：注册 `npm_release` 工具、编排动作、暴露服务 |
-| `client.js` | DSH 设置页 UI：发布设置、暂存管理、发布回执、状态轮询与实时任务 |
+| `client.js` | DSH 设置页 UI：发布设置、Token 管理、暂存管理、发布回执、状态轮询与实时任务 |
 | `lib/service.js`、`lib/config.js` | 工具与设置页共用的服务、Loader/偏好合并、权限锁定与脱敏 |
 | `lib/credentials.js`、`lib/npm-run.js` | 凭据形态诊断、账号 2FA 查询、npm 定位、隔离 userconfig、缓存与子进程环境 |
 | `lib/proxy.js`、`lib/http.js` | 系统代理解析、真实 HTTPS 探测与直连回退 |
 | `lib/check-runner.js`、`lib/leak-check.js`、`lib/package-check.js` | 发布前检查编排、内容泄露扫描与脱敏、版本/`files` 一致性和 `npm pack` 摘要 |
 | `lib/publish-runner.js`、`lib/publish-worker.js`、`lib/pty-host.js` | 发布与暂存编排、后台 worker、PTY 宿主、冷却期、失败分诊与 registry 可见性等待 |
 | `lib/interactive.js`、`lib/sessions.js`、`lib/host.js` | 本机授权入口、后台任务跟进/取消、会话与 Host 实时任务桥接 |
+| `lib/token-store.js` | 设置页 Token 管理：按发布源在 DSH 凭据库中保存、测试、启停与解析凭据 |
 | `lib/registry.js`、`lib/archive.js`、`lib/verify.js`、`lib/evidence.js` | registry 查询与输出分类、授权链接提取、归档摘要/差异、深度校验、签名与 Sigstore 来源证据 |
 | `lib/attempts.js`、`lib/staged.js` | 回执记录/确认/对账与暂存清单、人工暂存决策 |
 | `lib/release.js` | 版本提升、CHANGELOG/锁文件同步、提交/标签/推送与 GitHub Release 的预览和恢复 |
@@ -85,7 +86,7 @@ node test/smoke.mjs verify   # 对真实包校验 registry
 | --- | --- |
 | `test/unit.mjs` | 凭据形态与 token scope、发布输出分类、授权链接提取与打码、registry 状态推导、泄露规则与脱敏、npm 入口定位、失效 token 等纯逻辑 |
 | `test/integration.mjs` | 回环测试源驱动的检查、发布参数、回执、registry 轮询与差异对比等集成路径 |
-| `test/features.test.mjs` | 定向回归：待定与摘要冲突、验证预算、回执对账、暂存决策、真实 ECDSA/Sigstore 证据三态、授权任务与 Host 路由校验、状态渲染等 |
+| `test/features.test.mjs` | 定向回归：待定与摘要冲突、验证预算、回执对账、暂存决策、真实 ECDSA/Sigstore 证据三态、授权任务、Token 管理与 Host 路由校验、状态渲染等 |
 | `test/live-evidence.mjs` | 手动联网验收：对 npmjs 固定公开版本实际下载归档并校验签名与 Sigstore/SLSA 证明 |
 | `test/smoke.mjs` | 用最小假 ctx 驱动真实 `apply()` 的手动自检；会访问真实 registry 与本机凭据 |
 

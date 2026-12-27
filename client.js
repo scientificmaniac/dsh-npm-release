@@ -155,6 +155,22 @@ window.__ModuleLoader__.load({
       .nr-panel .nr-search { width: auto; flex: 1; }
       .nr-panel .nr-search > svg { left: 11px; color: var(--muted); }
       .nr-panel .nr-search input { padding-left: 34px; }
+      .nr-panel .nr-token-head { gap: 12px; }
+      .nr-panel .nr-token-icon {
+        display: grid; place-items: center; border-radius: 10px; flex: none;
+        width: 38px; height: 38px; color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--paper));
+      }
+      .nr-panel .nr-token-label { display: grid; gap: 7px; font-size: 13px; font-weight: 600; }
+      .nr-panel .nr-token-label input { font-weight: 400; }
+      .nr-panel .nr-token-row { display: grid; gap: 12px; padding: 16px 0; margin: 0 18px; }
+      .nr-panel .nr-token-row + .nr-token-row { border-top: 1px solid var(--rule); }
+      .nr-panel .nr-token-row .nr-actions { gap: 6px; }
+      .nr-panel .nr-token-row button { min-height: 32px; }
+      .nr-panel .nr-token-title { flex-wrap: wrap; gap: 7px; }
+      .nr-panel .nr-token-note { align-items: flex-start; font-size: 12.5px; }
+      .nr-panel .nr-token-note > svg { margin-top: 2px; }
+      .nr-panel .nr-token-result { display: flex; align-items: flex-start; gap: 8px; }
+      .nr-panel .nr-token-result > svg { margin-top: 2px; }
       .nr-panel .nr-confirm { display: grid; gap: 10px; }
       .nr-panel .nr-confirm code { user-select: all; }
       .nr-panel .nr-spin, .nr-panel [aria-busy=true] svg { animation: nr-turn 1.1s linear infinite; }
@@ -162,14 +178,19 @@ window.__ModuleLoader__.load({
       @media (prefers-reduced-motion: reduce) {
         .nr-panel *, .nr-panel *:before { transition: none; animation: none; }
       }
+      @container npm-release (max-width: 510px) {
+        .nr-panel .nr-nav { justify-content: space-between; gap: 5px; }
+        .nr-panel .nr-nav .nr-count { display: none; }
+      }
       @container npm-release (max-width: 450px) {
         .nr-panel .nr-field { margin-inline: 14px; gap: 10px; }
         .nr-panel .nr-field-name { gap: 7px; }
-        .nr-panel .nr-nav { justify-content: space-between; gap: 5px; }
         .nr-panel .nr-nav button { gap: 5px; font-size: 13px; }
         .nr-panel .nr-foot, .nr-panel .nr-pad { padding: 13px; }
         .nr-panel .nr-head { gap: 10px; }
-        .nr-panel .nr-nav .nr-count, .nr-panel .nr-refresh-label { display: none; }
+        .nr-panel .nr-refresh-label { display: none; }
+        .nr-panel .nr-token-row { margin-inline: 13px; }
+        .nr-panel .nr-token-row button { padding-inline: 9px; }
       }
       @container npm-release (max-width: 370px) {
         .nr-panel .nr-nav svg, .nr-panel .nr-field-name > svg, .nr-panel .nr-entry > summary > svg:first-child { display: none; }
@@ -188,6 +209,8 @@ window.__ModuleLoader__.load({
       box: 'M12 2 2.8 7v10L12 22l9.2-5V7L12 2ZM3 7l9 5 9-5M12 12v10M7.5 4.6l9 5',
       refresh: 'M20 5v5h-5M4 19v-5h5M5 9a7.5 7.5 0 0 1 12.5-3L20 9M4 15l2.5 3A7.5 7.5 0 0 0 19 15',
       preferences: 'M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm6 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z',
+      tokens: 'M14 3a6.5 6.5 0 0 0-6 9L2 18v4h4v-3h3v-3l2-1a6.5 6.5 0 1 0 3-12Zm2 4h.01',
+      plus: 'M12 5v14M5 12h14',
       layers: 'm12 3 10 5-10 5L2 8l10-5ZM2 12l10 5 10-5M2 16l10 5 10-5',
       history: 'M3 4v6h6M3.4 10A9 9 0 1 1 4 16M12 7v5l3 2',
       globe: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM3 12h18M12 3c-5 4-5 14 0 18 5-4 5-14 0-18Z',
@@ -223,11 +246,11 @@ window.__ModuleLoader__.load({
     async function api(action, input = {}, signal) {
       const response = await fetch('npm-release/' + action, {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        credentials: 'same-origin', cache: 'no-store', body: JSON.stringify(input), signal,
+        credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store', body: JSON.stringify(input), signal,
       })
       const data = await response.json().catch(() => null)
       if (!response.ok) throw Object.assign(new Error(data?.error || 'HTTP ' + response.status), { status: response.status })
-      if (!data || (action !== 'stage' && !data.settings)) throw new Error('Invalid DSH response')
+      if (!data || (!['stage', 'token'].includes(action) && !data.settings)) throw new Error('Invalid DSH response')
       return data
     }
     function errorText(error, t) {
@@ -552,6 +575,154 @@ window.__ModuleLoader__.load({
           }))))
     }
 
+    function tokenMessage(result, t) {
+      const messages = {
+        unsafe: t('仅支持开启严格 TLS 校验的 HTTPS 发布源，不能使用安装镜像。', 'Use a non-mirror HTTPS registry with strict TLS verification.'),
+        loader: t('Loader 已指定 credentialRef。请在 DSH 中管理该凭据。', 'Loader sets credentialRef. Manage that credential in DSH.'),
+        oidc: t('Loader 已启用 OIDC，发布时不使用静态 Token。', 'Loader uses OIDC instead of static tokens.'),
+        unavailable: t('当前宿主不支持凭据管理。请检查 DSH 凭据服务。', 'Check that DSH supports credential storage.'),
+        store: t('无法读写 DSH 凭据，请检查凭据服务后重新加载。', 'Cannot access DSH credentials. Check the service and reload.'),
+        format: t('Token 格式有误。请仅粘贴密钥，不要包含 Bearer 或整行 npmrc。', 'Paste only the token, without Bearer or the npmrc entry.'),
+        name: t('请使用简短的名称，勿在名称里填写密钥。', 'Choose a short name without any secrets.'),
+        duplicate: t('名称或 Token 已存在。', 'That name or token is already saved.'),
+        changed: t('发布源或凭据已变化，请重新加载。', 'The registry or credential changed. Reload the list.'),
+        network: t('连接失败，请检查网络、代理和 TLS 证书。', 'Check the connection, proxy and TLS certificates.'),
+        configuration: t('请检查 npm 配置和 TLS 校验。自定义 CA 请在 Loader 中指定绝对路径。', 'Check npm and TLS settings. Specify a custom CA by absolute path in Loader.'),
+        unexpected: t('发布源未返回有效的账号信息。', 'The registry did not return a valid account.'),
+        verified: t('身份验证通过', 'Identity verified') + (result.username ? ' · ' + result.username : ''),
+        saved: t('已保存到 DSH 凭据库。', 'Saved to DSH credentials.'),
+        activated: t('已启用，下次操作生效。', 'Active from the next operation.'),
+        disabled: t('已停用，将按原有配置读取凭据。', 'Disabled. Normal credential resolution resumes.'),
+        removed: t('已从本机移除。远端 Token 仍由发布源管理。', 'Removed locally. The remote token is unchanged.'),
+      }
+      if (result.code === 'rejected') {
+        const reason = result.status === 401 ? t('身份验证失败，请检查 Token 是否正确或已过期。', 'Check for an invalid or expired token.')
+          : result.status === 403 ? t('发布源拒绝身份查询，请检查权限或访问限制。', 'The registry denied this identity request. Check access restrictions.')
+            : t('发布源无法验证身份。', 'The registry could not verify the identity.')
+        return reason + ' (HTTP ' + result.status + ')'
+      }
+      return messages[result.code] || t('操作失败，请重新加载并重试。', 'Reload and try again.')
+    }
+
+    function Tokens({ t }) {
+      const [data, setData] = useState(null)
+      const [editor, setEditor] = useState(null)
+      const [removing, askRemove] = useState(null)
+      const [busy, setBusy] = useState('list')
+      const [notice, notify] = useState(null)
+      const [filled, setFilled] = useState(false)
+      const secret = useRef(null)
+      const inputId = useId()
+      function edit(item) {
+        setEditor(item)
+        setFilled(false)
+        askRemove(null)
+        notify(null)
+      }
+      async function run(op, payload = {}, signal) {
+        setBusy(op)
+        notify(null)
+        try {
+          const result = await api('token', { op, registry: data?.registry, ...payload }, signal)
+          if (signal?.aborted) return
+          if (result.code) {
+            if (result.code === 'changed') { edit(null); setData(null) }
+            notify({ ...result, ok: result.code === 'verified', id: payload.id })
+            return
+          }
+          setData(result)
+          edit(!result.items.length && result.writable && !result.locked ? { name: '' } : null)
+          const code = { save: 'saved', activate: 'activated', disable: 'disabled', remove: 'removed' }[op]
+          if (code) notify({ code, ok: true })
+        } catch (err) {
+          if (!signal?.aborted) notify({ text: errorText(err, t) })
+        } finally { if (!signal?.aborted) setBusy('') }
+      }
+      useEffect(() => {
+        const controller = new AbortController()
+        run('list', {}, controller.signal)
+        return () => controller.abort()
+      }, [])
+
+      const feedback = notice && h('div', {
+        className: 'nr-info nr-token-result ' + (notice.ok ? 'nr-ok' : 'nr-error'),
+        role: notice.ok ? 'status' : 'alert',
+      }, icon(notice.ok ? 'saved' : 'alert'), notice.text || tokenMessage(notice, t))
+      if (!data) return h('div', { className: 'nr-stack' }, feedback, busy
+        ? h('span', { className: 'nr-status nr-muted' }, icon('refresh', 16, 'nr-spin'), t('正在读取凭据状态…', 'Checking credential storage…'))
+        : button(t('重新加载', 'Reload'), () => run('list'), {}, 'refresh'))
+
+      const active = data.items.find(item => item.id === data.active)
+      const locked = data.locked || (!data.writable && 'unavailable')
+      const canEnter = window.isSecureContext && !locked
+      const disabled = !!busy
+      const test = t('测试连接', 'Test token')
+      const cancel = button(t('取消', 'Cancel'), () => edit(null), { disabled })
+      const reload = t('重新加载', 'Reload')
+      const note = (glyph, text) => h('div', { className: 'nr-row nr-muted nr-token-note' }, icon(glyph), text)
+      return h('div', { className: 'nr-stack' },
+        h('div', { className: 'nr-bar nr-token-head' },
+          h('div', { className: 'nr-token-icon' }, icon('shield', 21)),
+          h('div', { className: 'nr-grow' },
+            h('h3', null, t('绑定的发布源', 'Bound registry')),
+            h('span', { className: 'nr-help' }, data.registry)),
+          !editor && button(null, () => run('list'), { className: 'nr-plain', title: reload, 'aria-label': reload, disabled }, 'refresh')),
+        locked ? h('div', { className: 'nr-info nr-warn' }, tokenMessage({ code: locked }, t))
+          : !canEnter && h('div', { className: 'nr-info nr-warn' }, t('请在本机 DSH 或 HTTPS 页面录入 Token。', 'Enter tokens in local DSH or over HTTPS.')),
+        editor && canEnter && h('div', { className: 'nr-box' },
+          h('div', { className: 'nr-pad nr-stack' },
+            h('h3', null, editor.id ? t('替换 Token', 'Replace token') : t('添加发布 Token', 'Add a publishing token')),
+            h('label', { className: 'nr-token-label' }, t('名称', 'Name'),
+              h('input', { value: editor.name, maxLength: 32, autoComplete: 'off', disabled,
+                placeholder: t('例如，个人发布或团队项目', 'Personal or team project'),
+                onChange: e => { setEditor({ ...editor, name: e.target.value }); notify(null) } })),
+            h('div', { className: 'nr-token-label' },
+              h('label', { htmlFor: inputId }, editor.id ? t('新 Token', 'New token') : 'npm Token'),
+              h('input', { ref: secret, id: inputId, type: 'password', autoComplete: 'new-password',
+                placeholder: t('粘贴 Token，不含 Bearer 前缀', 'Paste token without Bearer'), disabled,
+                spellCheck: false, autoCapitalize: 'none',
+                onChange: e => { setFilled(!!e.target.value.trim()); notify(null) } })),
+            note('lock', t('密钥由 DSH 凭据库保存，保存后无法在此查看。', 'Stored by DSH. Saved tokens cannot be revealed here.')),
+            editor.id && h('div', { className: 'nr-info nr-warn' }, t('会覆盖本机记录，保留原启用状态。', 'Replaces the local value and preserves its active status.')),
+            feedback),
+          h('div', { className: 'nr-foot nr-bar' },
+            button(busy === 'test' ? t('测试中…', 'Testing…') : test, () => run('test', { token: secret.current.value }),
+              { disabled: disabled || !filled }, 'activity'),
+            h('div', { className: 'nr-actions' },
+              data.items.length > 0 && cancel,
+              button(busy === 'save' ? t('保存中…', 'Saving…') : editor.id ? t('确认替换', 'Replace')
+                : !active ? t('保存并启用', 'Save and enable') : t('保存 Token', 'Save token'),
+              () => run('save', { id: editor.id, name: editor.name, token: secret.current.value, activate: !active }),
+              { className: 'nr-primary', disabled: disabled || !filled || !editor.name.trim() })))),
+        !editor && h('div', { className: 'nr-bar' },
+          h('h3', null, t('已保存的 Token', 'Saved tokens'), ' · ' + data.items.length),
+          canEnter && button(t('添加 Token', 'Add token'), () => edit({ name: '' }), { disabled, className: 'nr-primary' }, 'plus')),
+        !editor && !notice?.id && feedback,
+        !editor && data.items.length > 0 && h('div', { className: 'nr-box' }, data.items.map(item => {
+          const enabled = !data.locked && data.active === item.id
+          const id = item.id
+          return h('div', { key: id, className: 'nr-token-row' },
+            h('div', { className: 'nr-row' }, icon('tokens', 19, 'nr-muted'),
+              h('div', { className: 'nr-grow' },
+                h('div', { className: 'nr-row nr-token-title' }, h('strong', null, item.name),
+                  enabled && h('span', { className: 'nr-badge nr-ok' }, icon('check', 13), t('已启用', 'Active'))),
+                h('span', { className: 'nr-help' }, t('更新于 ', 'Updated '), new Date(item.updated).toLocaleDateString(t('zh-CN', 'en-US'))))),
+            removing === id ? h('div', { className: 'nr-info nr-warn nr-confirm' },
+              t('仅移除此设备上的记录，不会吊销 npm 端的 Token。', 'Remove the local entry only. This does not revoke it on npm.'),
+              h('div', { className: 'nr-actions' }, cancel,
+                button(t('确认移除', 'Remove locally'), () => run('remove', { id, confirm: 'remove ' + id }), { disabled, className: 'nr-error' })))
+              : h('div', { className: 'nr-actions' },
+                !data.locked && button(test, () => run('test', { id }), { disabled }, 'activity'),
+                !locked && button(enabled ? t('停用', 'Disable') : t('启用', 'Enable'), () => run(enabled ? 'disable' : 'activate', { id }), { disabled }),
+                canEnter && button(t('替换', 'Replace'), () => edit(item), { disabled }),
+                data.writable && button(t('移除', 'Remove'), () => { askRemove(id); notify(null) }, { disabled, className: 'nr-plain nr-error' })),
+            notice?.id === id && feedback)
+        })),
+        busy === 'test' && !editor && h('span', { className: 'nr-status' }, icon('refresh', 15, 'nr-spin'), t('正在验证身份…', 'Verifying identity…')),
+        note('activity', t('测试只查询账号身份，不上传包。发布权限取决于包和 Token 的授权范围。', 'Tests check identity without uploading. Publishing depends on package and token permissions.')),
+        !locked && note('shield', t('启用后优先于 npmrc 和环境变量。停用或移除后恢复原有配置。', 'Active tokens take priority over npmrc and environment variables. Disabling or removing restores normal lookup.')))
+    }
+
     function Settings() {
       const { state, error, refreshing, refreshed, refresh, accept } = useStatus()
       const [tab, navigate] = useState('preferences')
@@ -569,6 +740,7 @@ window.__ModuleLoader__.load({
       const history = state?.history ?? []
       const tabs = [
         ['preferences', t('发布设置', 'Settings')],
+        ['tokens', t('Token 管理', 'Tokens')],
         ['layers', t('暂存管理', 'Staging')],
         ['history', t('发布回执', 'Receipts')],
       ]
@@ -622,6 +794,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'nr-box nr-pad nr-bar' },
             h('span', { className: 'nr-row nr-muted' }, icon('activity', 19), t('暂无进行中的任务', 'No active tasks')),
             h(Copy, { t, text: '/npm-release status', label: t('复制状态命令', 'Copy status command') }))),
+        state && tab === 'tokens' && h(Tokens, { t }),
         state && h('div', { hidden: tab !== 'layers' }, h(Stages, { t, allowed: state.publish && state.manage })),
         state && h(History, { t, history, visible: tab === 'history' }))
     }

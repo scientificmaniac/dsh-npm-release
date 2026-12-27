@@ -26,7 +26,9 @@ dsh plugin --profile desktop install .
 
 ## 当前源码的用法
 
-Node 建议使用 20.17 或更高版本。源码安装先运行 `npm ci --include=optional`；可选的 `node-pty` 用于交互式 PTY 发布，可选的 `sigstore` 用于来源证明校验，普通发布与仅校验 registry 签名不需要它们。在 DSH 设置 → npm 发布中设置语言、默认 tag、访问级别及交互模式，查看当前任务、授权链接和取消按钮。设置页分为**发布设置、暂存管理、发布回执**三个标签：可手动刷新状态，页面可见时自动轮询；在回执中按包名、版本、标签搜索并按状态筛选；具备下方相应权限时，可在满足安全条件后审阅并审批暂存。快捷命令为 `/npm-release status`。
+Node 建议使用 20.17 或更高版本。源码安装先运行 `npm ci --include=optional`。可选的 `node-pty` 用于交互式 PTY 发布，`sigstore` 用于来源证明校验。普通发布与仅校验 registry 签名不需要它们。
+
+在 DSH 的 **设置 → npm 发布** 中可切换发布设置、Token 管理、暂存管理和发布回执。可配置语言、默认 tag、访问级别及交互模式，查看任务、授权或取消，按包名、版本、标签和状态查找回执。页面可见时自动轮询任务，暂存列表由用户手动查询。快捷命令为 `/npm-release status`。
 
 | npm_release 动作 | 行为 |
 |---|---|
@@ -46,6 +48,14 @@ Node 建议使用 20.17 或更高版本。源码安装先运行 `npm ci --includ
 
 包目录默认取会话 cwd。批量可用 `workspace` 名称或路径数组及 `include_workspace_root`，按依赖排序。失败后用 `resume: true` 跳过已可见版本。以 registry 版本清单或身份与摘要可核对的单版本接口为准。遇到 `outcome-unknown`、`not-visible`、`needs-authorization` 或 `authorization-timeout` 先核验，不要重发。只有在人工确认原尝试确实没有上传后，才可指定原 `retry_attempt`。回执按源、包名和版本保存在 `~/.dsh/npm-release`（可用 `stateDir` 覆盖），不含 token 和授权 URL。进程退出后可复查结果，不能恢复已经结束的终端。
 
+### 管理 npm 发布 Token
+
+1. 打开 **Token 管理**，确认绑定的发布源。默认使用 `https://registry.npmjs.org`，私有源由 Loader 的 `registry` 指定。输入便于识别的名称，密钥只填入密码框。
+2. 点击 **测试连接**，通过 [npm whoami](https://docs.npmjs.com/cli/v11/commands/npm-whoami/) 查询账号。测试草稿不会保存或上传包。身份验证通过后，仍要确认 [Token 的包范围和写入权限](https://docs.npmjs.com/about-access-tokens/)。
+3. 点击 **保存并启用**。已有启用项时，新增 Token 默认备用，可单独测试后再启用。每个源同时启用一枚，下一次操作生效。**替换**保留启用状态。**停用**或**移除**当前项后恢复原凭据查找顺序。移除只清理本地记录，远端吊销需在发布源完成。
+
+需要支持凭据记录的 DSH 宿主。Loader 的 `credentialRef` 或 OIDC 优先。启用项只用于完全匹配的可信 HTTPS 发布源（含端口和路径），优先于 npmrc 与环境变量。请保持严格 TLS 校验，自定义 CA 请通过 Loader 的 `tls.cafile` 配置绝对路径。页面无法修改发布权限。
+
 ### 配置和边界
 
 - 目标源依次取调用参数、publishConfig、scope、插件 registry、npm 配置、官方源。已知全局安装镜像默认跳过。tag 和 access 优先取调用参数、publishConfig，再取插件配置。支持项目、用户、全局 npmrc 及环境变量展开、Basic、客户端证书。裸 NODE_AUTH_TOKEN、NPM_TOKEN 和 DSH credentialRef 绑定插件配置的源，默认官方源。
@@ -63,5 +73,5 @@ Node 建议使用 20.17 或更高版本。源码安装先运行 `npm ci --includ
 - **registry 与回执对账**：HTTP 202 表示源仍在处理（`not-visible` / `processing`），不是未知或失败。版本清单与单版本端点按名称、版本和 SHA-512 核对，摘要冲突判未知；401/403/冲突/连续未知快速收敛。`status` 与设置页轮询会主动核验待定回执，仅当版本可见、tag 匹配且摘要严格一致时确认 `published`；`autoReconcile: false` 可关闭自动对账。外部 CLI 发布可传 `adopt_external: true` 与可信的 `expected_integrity`（或同版本本地摘要）建立回执。
 - **来源证据**：`verify_signatures` 用 Node crypto 校验 registry 对 `name@version:integrity` 的 ECDSA P-256 签名；`verify_provenance` 使用可选的 `sigstore` 4.x 校验透明日志、证书与 in-toto SLSA 证明的 subject/predicate/摘要。每条证据明确返回 `verified`、`unavailable`（缺依赖、缺证据、TUF/网络/响应不可用）或 `invalid`（存在但验签或绑定失败）。两种失败均使 `ok: false`，且阻止后续 smoke/load 与回执确认。`sigstoreOffline: true` 仅使用已有 TUF 缓存并强制缓存模式，首次仍需联网预热。`npm run test:live` 是本机可复跑的联网真实验收。
 - **暂存审阅**：`stage_list` 查询暂存项，使用 `stage_id` 调用 `stage_view`、`stage_download` 或 `stage_reject`。下载到 stateDir/downloads，不覆盖已有文件。模型调用的 `stage_reject` 只显示人工删除命令；设置页只有在显式配置 `permissions.stageManage: true`（且未禁用发布权限）、严格 HTTPS 非镜像源、请求确认串匹配并回读校验名称/版本/tag/摘要后才允许本人批准或拒绝，并把 `staged` 决策更新为 `not-visible` 或 `rejected`。
-- **偏好与安全边界**：Loader 明确值锁定并优先于设置页偏好；页面只能保存 locale、interactive、tag、access，不能改权限、源或凭据。代理失败默认不直连；仅支持文中列出的 npmrc 子集。离线 smoke 缺依赖会计入失败。回执和状态页不返回 token、授权链接或完整凭据。
+- **偏好与安全边界**：Loader 的显式配置优先。普通偏好仅保存 locale、interactive、tag、access。Token 单独交由 DSH 凭据库保存，页面不能更改权限、目标源或其他 DSH 凭据。代理失败默认不直连。仅支持文中列出的 npmrc 子集。离线 smoke 缺依赖会计入失败。回执不包含 Token 或授权链接。
 - **发布与 release**：上传后若 registry 摘要缺失或与上传包不一致，回执保持未确认，不报成功。release 支持 `resume_head` 从已创建的提交继续打 tag、推送或创建 GitHub Release；推送为显式提交 SHA 与 tag 的原子推送并复核远端分支、tag、GitHub Release 非草稿状态，不盲目重推。遇到不兼容的未选中引用或特殊内部依赖范围会阻断写入；它同步 manifest 及现有锁文件条目，不会重新安装。写文件阶段出错尝试恢复，Git 步骤失败后按输出核对本地与远端状态，勿重复提升版本。

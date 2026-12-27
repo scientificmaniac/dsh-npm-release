@@ -3,6 +3,29 @@
 本插件的所有重要改动记录在这里。格式参照 [Keep a Changelog](https://keepachangelog.com/)，
 版本号遵循 [Semantic Versioning](https://semver.org/)。
 
+## [1.3.0] - 2026-12-27
+
+### 新增
+
+- **设置页 Token 管理。** 设置页新增“Token 管理”标签，显示当前绑定的发布源，可添加、测试、启用、停用、替换与移除 npm 发布 Token。每个发布源同时只启用一枚，下一次操作生效；替换后保留启用状态并分配新 ID，使旧页面上的测试、切换和移除操作失效；移除需要匹配的确认串。Token 只保存在 DSH 凭据库中按发布源区分的独立记录里，页面无法读取已保存的密钥，也不写入普通偏好、浏览器持久存储或原有 npmrc。
+- **只读身份测试。** 测试连接通过绑定源的 `/-/whoami` 查询账号，草稿不保存，保存操作不触网，也不转发源站响应正文；身份通过不代表拥有某个包的写入权限。仅接受开启严格 TLS 校验的 HTTPS 非镜像发布源。
+- **凭据解析优先级。** 启用的 DSH Token 仅用于完全匹配的受信 HTTPS 发布源（含端口和路径），优先于 npmrc 和环境变量；Loader 的 `credentialRef` 与 OIDC 仍然优先。托管 Token 要求严格 TLS，项目 npmrc 不能为其注入根证书、关闭 TLS 或冒用客户端证书。
+
+### 变更
+
+- Host 新增同源、仅限 owner 的 `/npm-release/token` 路由，拒绝跨站请求、任意发布源、弱 TLS、镜像以及 Loader 已锁定凭据或 OIDC 的情况。失败时不返回源站原始错误或密钥。
+- 设置页请求改用 `mode: 'same-origin'` 与 `redirect: 'error'`；新增 Token 列表与表单的响应式样式。
+
+### 测试
+
+- 新增 3 组定向用例（功能测试共 27 个），覆盖凭据记录的保存、切换、停用、替换、移除与解析优先级，拒绝未授权、跨站、任意源、弱 TLS、镜像和 Loader 覆盖，以及只读 whoami 测试不保存草稿、不泄露响应正文。
+- 本地 Windows / Node.js 26：`npm test` 通过，包含单元断言、23 个回环集成用例、27 个定向功能用例、图标与真实打包自检。
+
+### 验证
+
+- 本地 Windows / Node.js 26：`npm test` 与 `npm run check` 通过；`npm pack` 清单为 39 个文件、约 142.3 kB。
+- 正式发布后由 GitHub Actions 在 Ubuntu、Windows 上分别覆盖 Node.js 20、22、24、26。
+
 ## [1.2.1] - 2026-12-27
 
 ### 修正
