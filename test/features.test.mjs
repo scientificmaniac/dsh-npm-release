@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import https from 'node:https'
 import { resolveSettings } from '../lib/config.js'
-import { once } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import { Readable } from 'node:stream'
 import { createHash, generateKeyPairSync, randomUUID, sign as signData } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
@@ -27,6 +27,9 @@ import { apply } from '../index.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { interactiveTools } from '../lib/interactive.js'
 import { connectHost } from '../lib/host.js'
+import { maskedTokenMatches, assessTokenReadiness, inspectTokenAccess } from '../lib/credentials.js'
+import { publishRelease, readGitHubToken } from '../lib/github-release.js'
+import { authorizationRecovery } from '../lib/service.js'
 
 const tmp = await mkdtemp(path.join(tmpdir(), 'npm-release-features-'))
 after(() => rm(tmp, { recursive: true, force: true, maxRetries: 3 }))
@@ -924,7 +927,7 @@ test('Token 操作拒绝未授权、跨站、任意源、弱 TLS、镜像和 Loa
   await assert.rejects(resolveSettings(options), /strict TLS/)
 })
 
-test('测试草稿及已保存 Token 只查询绑定源的 whoami，不保存草稿、不转发响应正文', async t => {
+test('测试草稿及已保存 Token 只查询绑定源的 whoami 与 Token 属性，不保存草稿、不转发响应正文', async t => {
   const registry = 'https://packages.invalid/team'
   const credentials = mockTokenStore()
   const dir = stateDir('test-identity')
@@ -938,28 +941,37 @@ test('测试草稿及已保存 Token 只查询绑定源的 whoami，不保存草
   const draft = 'draft-private-secret'
   const calls = []
   let statusCode = 200, username = 'release-user'
-  t.mock.method(https, 'get', (url, options, callback) => {
-    calls.push({ url: url.href, header: options.headers.authorization })
-    const response = Readable.from([Buffer.from(JSON.stringify({ username, error: saved, token: draft }))])
-    Object.assign(response, { statusCode, headers: { location: 'https://other.invalid' } })
-    callback(response)
-    return response
+  t.mock.method(https, 'request', (url, options, callback) => {
+    calls.push({ url: url.href, method: options.method, header: options.headers.authorization })
+    const request = new EventEmitter()
+    request.end = () => {
+      const isTokenList = url.pathname.endsWith('/-/npm/v1/tokens')
+      const payload = isTokenList ? { objects: [], total: 0, urls: {} } : { username, error: saved, token: draft }
+      const response = Readable.from([Buffer.from(JSON.stringify(payload))])
+      Object.assign(response, { statusCode, headers: { location: 'https://other.invalid' } })
+      callback(response)
+    }
+    return request
   })
   const { active } = (await request({ op: 'save', registry, name: 'demo', token: saved, activate: true })).body
   assert.equal(calls.length, 0)
   const probe = async input => (await request({ op: 'test', registry, ...input })).body
-  assert.deepEqual(await probe({ token: draft }), { code: 'verified', username })
-  assert.deepEqual(await probe({ id: active }), { code: 'verified', username })
-  assert.deepEqual(calls, [draft, saved].map(token => ({ url: registry + '/-/whoami', header: 'Bearer ' + token })))
+  const expected = { code: 'verified', username, publish: { matched: false, readiness: 'unknown', reason: 'unmatched', status: 200 } }
+  assert.deepEqual(await probe({ token: draft }), expected)
+  assert.deepEqual(await probe({ id: active }), expected)
+  assert.deepEqual(calls, [draft, saved].flatMap(token => [
+    { url: registry + '/-/whoami', method: 'GET', header: 'Bearer ' + token },
+    { url: registry + '/-/npm/v1/tokens?perPage=100', method: 'GET', header: 'Bearer ' + token },
+  ]))
   assert.equal(JSON.stringify([...credentials.records.values()]).includes(draft), false)
   username = saved
   assert.deepEqual(await probe({ id: active }), { code: 'unexpected' })
   username = undefined
   assert.deepEqual(await probe({ token: draft }), { code: 'unexpected' })
   for (statusCode of [401, 403, 302]) assert.deepEqual(await probe({ id: active }), { code: 'rejected', status: statusCode })
-  assert.equal(calls.length, 7)
+  assert.equal(calls.length, 9)
   assert.equal((await probe({ id: active, token: draft })).code, 'changed')
-  assert.equal(calls.length, 7)
+  assert.equal(calls.length, 9)
 })
 
 test('设置页兼容新版 DSH 鉴权，只接受宿主传入且仍有效的 owner Peer', async () => {
@@ -1096,7 +1108,7 @@ test('renderPublishResult 对授权超时、阶段列表与摘要冲突给出可
   const en = renderPublishResult({ ...base, status: 'outcome-unknown', stage: false, wait: { count: 3, lastState: 'not-visible', error: 'HTTP 503' } }, 'en')
   assert.ok(en.includes('Outcome unknown'))
   assert.ok(en.includes('Polls 3 · not-visible HTTP 503'))
-  assert.ok(en.includes('"wait_ms":360000'))
+  assert.ok(en.includes('"wait_ms":600000'))
   const mismatch = renderPublishResult({ ...base, stage: false, status: 'outcome-unknown', mismatch: true }, 'zh')
   assert.match(mismatch, /回执未确认/)
 })
@@ -1111,4 +1123,134 @@ test('renderStatus 的版本行来自当前包且不泄露内部诊断标记', a
   }, 'zh')
   assert.deepEqual(text.split('\n').slice(0, 2), ['npm 发布环境', `dsh-npm-release@${pkg.version}`])
   assert.doesNotMatch(text, /interactiveReturnMs|task_id/)
+})
+
+function mockHttps(t, handler) {
+  t.mock.method(https, 'request', (url, options, callback) => {
+    const request = new EventEmitter()
+    let raw = ''
+    request.end = chunk => {
+      if (chunk) raw += String(chunk)
+      const [status, payload] = handler({ url, options, body: raw })
+      const response = Readable.from([Buffer.from(JSON.stringify(payload ?? {}))])
+      Object.assign(response, { statusCode: status, headers: {} })
+      callback(response)
+    }
+    return request
+  })
+}
+
+test('Token 掩码匹配与发布就绪判定覆盖 ready、needs-2fa、blocked、unknown', () => {
+  assert.equal(maskedTokenMatches('npm_ES2V…LkH2', 'npm_ES2VsecretsecretLkH2'), true)
+  assert.equal(maskedTokenMatches('npm_ES2V…LkH2', 'npm_OTHERsecretsecretLkH2'), false)
+  assert.equal(maskedTokenMatches('npm_ES2V...LkH2', 'npm_ES2VsecretsecretLkH2'), true)
+  assert.equal(maskedTokenMatches('npm_exact', 'npm_exact'), true)
+  assert.equal(maskedTokenMatches('np_…LkH2', 'npm_secretLkH2'), false)
+  const ready = { matched: true, token: { bypass2fa: true, canWrite: true, revoked: false, expired: false, coversAllPackages: true, scopes: [] } }
+  assert.deepEqual(assessTokenReadiness(ready), { ...ready.token, expiry: undefined, matched: true, readiness: 'ready', reason: 'ok' })
+  assert.equal(assessTokenReadiness({ ...ready, token: { ...ready.token, bypass2fa: false } }).readiness, 'needs-2fa')
+  assert.equal(assessTokenReadiness({ ...ready, token: { ...ready.token, bypass2fa: undefined } }).readiness, 'unknown')
+  assert.equal(assessTokenReadiness({ ...ready, token: { ...ready.token, canWrite: false } }).reason, 'no-write')
+  assert.equal(assessTokenReadiness({ ...ready, token: { ...ready.token, revoked: true } }).readiness, 'blocked')
+  assert.equal(assessTokenReadiness({ ...ready, token: { ...ready.token, expired: true } }).reason, 'expired')
+  assert.deepEqual(assessTokenReadiness({ matched: false, reason: 'denied', status: 403 }), { matched: false, readiness: 'unknown', reason: 'denied', status: 403 })
+})
+
+test('inspectTokenAccess 只按掩码匹配当前 Token，只返回白名单属性', async t => {
+  mockHttps(t, ({ url, options }) => {
+    assert.equal(url.href, 'https://registry.example.test/-/npm/v1/tokens?perPage=100')
+    assert.equal(options.method, 'GET')
+    return [200, {
+      objects: [
+        { token: 'npm_AAAA…BBBB', name: 'other', bypass_2fa: false },
+        { token: 'npm_ES2V…LkH2', name: 'ci', description: 'secret description', bypass_2fa: true, revoked: null, expiry: null,
+          permissions: [{ name: 'package', action: 'write' }], scopes: [{}] },
+      ],
+      total: 2, urls: {},
+    }]
+  })
+  const access = await inspectTokenAccess({ registry: 'https://registry.example.test', token: 'npm_ES2VsecretsecretLkH2' })
+  assert.equal(access.matched, true)
+  assert.equal(access.token.name, 'ci')
+  assert.equal(access.token.description, undefined)
+  assert.deepEqual(access.token.scopes, [])
+  assert.equal(access.token.coversAllPackages, true)
+  assert.equal(assessTokenReadiness(access).readiness, 'ready')
+  const serialized = JSON.stringify(access)
+  assert.equal(serialized.includes('secretsecret'), false)
+  assert.equal(serialized.includes('npm_ES2V'), false)
+})
+
+test('GitHub Release 通过 REST API 创建并回查，不依赖 gh CLI', async t => {
+  const calls = []
+  let created = false
+  mockHttps(t, ({ url, options, body }) => {
+    calls.push({ method: options.method, path: url.pathname, headers: options.headers, body })
+    if (options.method === 'GET') {
+      return created
+        ? [200, { tag_name: 'v1.3.1', draft: false, html_url: 'https://github.com/acme/demo/releases/tag/v1.3.1' }]
+        : [404, { message: 'Not Found' }]
+    }
+    created = true
+    return [201, { tag_name: 'v1.3.1', draft: false, html_url: 'https://github.com/acme/demo/releases/tag/v1.3.1' }]
+  })
+  const release = await publishRelease({ repo: 'acme/demo', tag: 'v1.3.1', version: '1.3.1', token: 'gh-secret-token', notes: '' })
+  assert.deepEqual(release, { tagName: 'v1.3.1', draft: false, htmlUrl: 'https://github.com/acme/demo/releases/tag/v1.3.1' })
+  assert.deepEqual(calls.map(call => call.method + ' ' + call.path), [
+    'GET /repos/acme/demo/releases/tags/v1.3.1',
+    'POST /repos/acme/demo/releases',
+    'GET /repos/acme/demo/releases/tags/v1.3.1',
+  ])
+  assert.equal(calls[1].headers.authorization, 'Bearer gh-secret-token')
+  assert.equal(calls[1].headers['user-agent'], 'dsh-npm-release')
+  assert.equal(calls[1].headers['content-type'], 'application/json')
+  assert.deepEqual(JSON.parse(calls[1].body), { tag_name: 'v1.3.1', name: 'v1.3.1', draft: false, prerelease: false, generate_release_notes: true })
+  assert.equal(JSON.stringify(release).includes('gh-secret-token'), false)
+})
+
+test('GitHub Release 已存在时直接复用；草稿和鉴权错误明确报出且不泄露 Token', async t => {
+  let mode = 'existing'
+  let posted
+  mockHttps(t, ({ options, body }) => {
+    if (mode === 'existing') return [200, { tag_name: 'v1.4.0-beta.1', draft: false, html_url: 'https://github.com/acme/demo/releases/tag/v1.4.0-beta.1' }]
+    if (mode === 'draft') return [200, { tag_name: 'v1.3.1', draft: true }]
+    if (mode === '401') return [401, { message: 'Bad credentials' }]
+    if (options.method === 'GET') return posted ? [200, { tag_name: 'v1.3.1', draft: false }] : [404, { message: 'Not Found' }]
+    posted = JSON.parse(body)
+    return [201, { tag_name: 'v1.3.1', draft: false }]
+  })
+  const existing = await publishRelease({ repo: 'acme/demo', tag: 'v1.4.0-beta.1', version: '1.4.0-beta.1', token: 'gh-secret-token' })
+  assert.equal(existing.tagName, 'v1.4.0-beta.1')
+  assert.equal(posted, undefined, '已存在时不应再创建')
+  mode = 'draft'
+  await assert.rejects(publishRelease({ repo: 'acme/demo', tag: 'v1.3.1', version: '1.3.1', token: 'gh-secret-token' }), /draft/)
+  mode = '401'
+  await assert.rejects(publishRelease({ repo: 'acme/demo', tag: 'v1.3.1', version: '1.3.1', token: 'gh-secret-token' }),
+    error => /401/.test(error.message) && !error.message.includes('gh-secret-token'))
+  mode = 'create'
+  await publishRelease({ repo: 'acme/demo', tag: 'v1.3.1', version: '1.3.1', token: 'gh-secret-token', notes: 'release notes' })
+  assert.equal(posted.body, 'release notes')
+  assert.equal(posted.generate_release_notes, undefined)
+})
+
+test('GitHub Token 优先读环境变量，缺失时明确提示', async () => {
+  assert.equal(await readGitHubToken({ env: { GITHUB_TOKEN: ' from-env ', GH_TOKEN: 'other' }, repo: 'acme/demo' }), 'from-env')
+  assert.equal(await readGitHubToken({ env: { GH_TOKEN: 'gh-token' }, repo: 'acme/demo' }), 'gh-token')
+})
+
+test('只有 needs-authorization 且当前 Token 核对为 ready 才自动重试', async () => {
+  const prior = { status: 'needs-authorization', attemptId: 'attempt-eotp' }
+  const ready = { matched: true, token: { bypass2fa: true, canWrite: true, revoked: false, expired: false, coversAllPackages: true, scopes: [] } }
+  assert.equal(await authorizationRecovery({ prior, registry: 'https://registry.test', token: 'new-token', inspect: async () => ready }), 'attempt-eotp')
+  const challengeToken = { matched: true, token: { ...ready.token, bypass2fa: false } }
+  assert.equal(await authorizationRecovery({ prior, inspect: async () => challengeToken }), undefined)
+  const denied = { matched: false, reason: 'denied', status: 403 }
+  assert.equal(await authorizationRecovery({ prior, inspect: async () => denied }), undefined)
+  for (const status of ['not-visible', 'outcome-unknown', 'publishing', 'authorization-timeout', 'published']) {
+    let called = false
+    assert.equal(await authorizationRecovery({ prior: { status, attemptId: 'other' }, inspect: async () => { called = true; return ready } }), undefined)
+    assert.equal(called, false, status + ' 不应触发 Token 核对或自动重发')
+  }
+  assert.match(renderPublishResult({ ...prior, name: 'demo', version: '1.3.1', registry: 'https://registry.test', resumed: true }, 'zh'), /换.*bypass_2fa.*重新 publish.*自动重试/)
+  assert.match(renderPublishResult({ ...prior, name: 'demo', version: '1.3.1', registry: 'https://registry.test', recoveredFrom: 'attempt-old' }, 'zh'), /自动重试/)
 })

@@ -575,6 +575,67 @@ window.__ModuleLoader__.load({
           }))))
     }
 
+    function publishAttributes(publish, t) {
+      return 'bypass_2fa=' + (publish.bypass2fa === true ? 'true' : publish.bypass2fa === false ? 'false' : '?') +
+        ' · ' + (publish.canWrite ? t('包写入 ✓', 'package write ✓') : t('包写入 ✗', 'package write ✗')) +
+        ' · ' + (publish.expiry ? t('到期 ', 'expires ') + publish.expiry : t('无到期时间', 'no expiry')) +
+        (publish.coversAllPackages ? t(' · 范围：全部包', ' · scope: all packages') : ' · ' + t('范围：', 'scope: ') + (publish.scopes || []).join(', '))
+    }
+
+    function publishReason(reason, status, t) {
+      const map = {
+        denied: t('发布源未授权读取 Token 列表（HTTP ' + (status ?? '401/403') + '）', 'the registry denied reading the token list (HTTP ' + (status ?? '401/403') + ')'),
+        unsupported: t('发布源不支持查询 Token 列表', 'the registry does not expose a token list'),
+        network: t('查询 Token 属性时网络不可达', 'the network was unreachable while reading token attributes'),
+        http: t('查询 Token 列表失败（HTTP ' + status + '）', 'the token list request failed (HTTP ' + status + ')'),
+        invalid: t('Token 列表响应无法解析', 'the token list response could not be parsed'),
+        unmatched: t('Token 列表里没有找到当前 Token', 'the current token was not found in the token list'),
+        truncated: t('Token 数量过多，返回的列表未包含当前 Token', 'too many tokens; the returned list did not include the current token'),
+        ambiguous: t('Token 列表里有多个条目的掩码与当前 Token 相同', 'several token entries share the current token mask'),
+        unavailable: t('未能查询 Token 属性', 'token attributes could not be inspected'),
+        'bypass-unknown': t('发布源未返回 bypass_2fa 属性', 'the registry did not return the bypass_2fa attribute'),
+      }
+      return map[reason] || t('原因未知', 'unknown reason')
+    }
+
+    function publishReadiness(publish, t) {
+      const attributes = publish.matched ? publishAttributes(publish, t) + '；' : ''
+      if (publish.readiness === 'ready') {
+        return attributes + t('可非交互发布：Token 具备包写入权限并开启了 bypass_2fa=true。发布仍需该 Token 的包范围覆盖目标包。',
+          'Ready for non-interactive publishing: the token has package write permission and bypass_2fa=true. Its scope must still cover the target package.')
+      }
+      if (publish.readiness === 'needs-2fa') {
+        return attributes + t('发布就绪：否。Token 未开启 bypass_2fa（false）；在要求写入类 2FA 的账号上，非交互发布会触发 OTP 挑战（EOTP）。请更换支持绕过 2FA 的 Token，或改用交互模式。',
+          'Ready to publish: no. bypass_2fa=false; on accounts that require 2FA for writes, non-interactive publishing triggers an OTP challenge (EOTP). Use a token with 2FA bypass or interactive mode.')
+      }
+      if (publish.readiness === 'blocked') {
+        const why = publish.reason === 'revoked' ? t('Token 已被吊销', 'the token is revoked')
+          : publish.reason === 'expired' ? t('Token 已于 ' + publish.expiry + ' 过期', 'the token expired at ' + publish.expiry)
+            : publish.reason === 'no-write' ? t('Token 缺少 package 写入权限', 'the token lacks package write permission')
+              : t('Token 属性校验未通过', 'token checks failed')
+        return attributes + t('不可发布：', 'Cannot publish: ') + why + t('。', '.') +
+          (publish.bypass2fa === false ? t(' 该 Token 也未开启 bypass_2fa。', ' bypass_2fa is also false.') : '')
+      }
+      return (publish.matched ? attributes : '') + t('无法核对发布就绪状态（', 'Publish readiness could not be verified (') +
+        publishReason(publish.reason, publish.status, t) +
+        t('）。身份验证通过不等于可非交互发布：这不代表 Token 一定不能发布，仍可能被 2FA（EOTP）或权限拦截，请以实际发布结果为准。',
+          '). A verified identity does not mean the token is ready for non-interactive publishing: it may still be blocked by 2FA (EOTP) or permissions; rely on the actual publish result.')
+    }
+
+    function tokenAccessLine(result, t) {
+      if (!result) return ''
+      if (result.code !== 'verified') return t('Token 属性未核对：身份验证未通过。', 'Token attributes not checked: identity verification did not pass.')
+      const publish = result.publish
+      if (!publish) return t('Token 属性未核对。', 'Token attributes not checked.')
+      if (!publish.matched) return t('Token 属性未核对：', 'Token attributes unavailable: ') + publishReason(publish.reason, publish.status, t)
+      const label = publish.readiness === 'ready' ? t('可非交互发布', 'ready')
+        : publish.readiness === 'needs-2fa' ? t('未开启 bypass_2fa，可能触发 2FA', 'bypass_2fa=false, 2FA risk')
+          : publish.readiness === 'blocked' ? (publish.reason === 'revoked' ? t('已吊销', 'revoked')
+            : publish.reason === 'expired' ? t('已过期', 'expired') : t('缺少包写入权限', 'no package write'))
+            : t('发布就绪未知', 'publish readiness unknown')
+      return publishAttributes(publish, t) + ' · ' + label
+    }
+
     function tokenMessage(result, t) {
       const messages = {
         unsafe: t('仅支持开启严格 TLS 校验的 HTTPS 发布源，不能使用安装镜像。', 'Use a non-mirror HTTPS registry with strict TLS verification.'),
@@ -589,7 +650,8 @@ window.__ModuleLoader__.load({
         network: t('连接失败，请检查网络、代理和 TLS 证书。', 'Check the connection, proxy and TLS certificates.'),
         configuration: t('请检查 npm 配置和 TLS 校验。自定义 CA 请在 Loader 中指定绝对路径。', 'Check npm and TLS settings. Specify a custom CA by absolute path in Loader.'),
         unexpected: t('发布源未返回有效的账号信息。', 'The registry did not return a valid account.'),
-        verified: t('身份验证通过', 'Identity verified') + (result.username ? ' · ' + result.username : ''),
+        verified: t('身份验证通过', 'Identity verified') + (result.username ? ' · ' + result.username : '') +
+          (result.publish ? ' — ' + publishReadiness(result.publish, t) : ''),
         saved: t('已保存到 DSH 凭据库。', 'Saved to DSH credentials.'),
         activated: t('已启用，下次操作生效。', 'Active from the next operation.'),
         disabled: t('已停用，将按原有配置读取凭据。', 'Disabled. Normal credential resolution resumes.'),
@@ -611,6 +673,7 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState('list')
       const [notice, notify] = useState(null)
       const [filled, setFilled] = useState(false)
+      const [checks, setChecks] = useState({})
       const secret = useRef(null)
       const inputId = useId()
       function edit(item) {
@@ -627,10 +690,20 @@ window.__ModuleLoader__.load({
           if (signal?.aborted) return
           if (result.code) {
             if (result.code === 'changed') { edit(null); setData(null) }
+            if (op === 'test' && payload.id) setChecks(prev => ({ ...prev, [payload.id]: result }))
             notify({ ...result, ok: result.code === 'verified', id: payload.id })
             return
           }
           setData(result)
+          if (op === 'list') {
+            setChecks({})
+            // 列表本身不依赖网络；加载后逐条后台核对属性，失败时该行保持「未核对」。
+            for (const item of result.items) {
+              api('token', { op: 'test', registry: result.registry, id: item.id }, signal)
+                .then(check => { if (!signal?.aborted && check?.code) setChecks(prev => ({ ...prev, [item.id]: check })) })
+                .catch(() => {})
+            }
+          }
           edit(!result.items.length && result.writable && !result.locked ? { name: '' } : null)
           const code = { save: 'saved', activate: 'activated', disable: 'disabled', remove: 'removed' }[op]
           if (code) notify({ code, ok: true })
@@ -645,9 +718,9 @@ window.__ModuleLoader__.load({
       }, [])
 
       const feedback = notice && h('div', {
-        className: 'nr-info nr-token-result ' + (notice.ok ? 'nr-ok' : 'nr-error'),
+        className: 'nr-info nr-token-result ' + (notice.ok ? (notice.publish && notice.publish.readiness !== 'ready' ? 'nr-warn' : 'nr-ok') : 'nr-error'),
         role: notice.ok ? 'status' : 'alert',
-      }, icon(notice.ok ? 'saved' : 'alert'), notice.text || tokenMessage(notice, t))
+      }, icon(notice.ok && (!notice.publish || notice.publish.readiness === 'ready') ? 'saved' : 'alert'), notice.text || tokenMessage(notice, t))
       if (!data) return h('div', { className: 'nr-stack' }, feedback, busy
         ? h('span', { className: 'nr-status nr-muted' }, icon('refresh', 16, 'nr-spin'), t('正在读取凭据状态…', 'Checking credential storage…'))
         : button(t('重新加载', 'Reload'), () => run('list'), {}, 'refresh'))
@@ -706,7 +779,8 @@ window.__ModuleLoader__.load({
               h('div', { className: 'nr-grow' },
                 h('div', { className: 'nr-row nr-token-title' }, h('strong', null, item.name),
                   enabled && h('span', { className: 'nr-badge nr-ok' }, icon('check', 13), t('已启用', 'Active'))),
-                h('span', { className: 'nr-help' }, t('更新于 ', 'Updated '), new Date(item.updated).toLocaleDateString(t('zh-CN', 'en-US'))))),
+                h('span', { className: 'nr-help' }, t('更新于 ', 'Updated '), new Date(item.updated).toLocaleDateString(t('zh-CN', 'en-US'))),
+                checks[id] && h('span', { className: 'nr-help' }, tokenAccessLine(checks[id], t)))),
             removing === id ? h('div', { className: 'nr-info nr-warn nr-confirm' },
               t('仅移除此设备上的记录，不会吊销 npm 端的 Token。', 'Remove the local entry only. This does not revoke it on npm.'),
               h('div', { className: 'nr-actions' }, cancel,
@@ -719,7 +793,8 @@ window.__ModuleLoader__.load({
             notice?.id === id && feedback)
         })),
         busy === 'test' && !editor && h('span', { className: 'nr-status' }, icon('refresh', 15, 'nr-spin'), t('正在验证身份…', 'Verifying identity…')),
-        note('activity', t('测试只查询账号身份，不上传包。发布权限取决于包和 Token 的授权范围。', 'Tests check identity without uploading. Publishing depends on package and token permissions.')),
+        note('activity', t('测试会核对账号身份与 Token 属性（bypass_2fa、包写入权限、到期时间），不上传包；身份验证通过不等于可非交互发布。',
+          'Tests check identity and token attributes (bypass_2fa, package write permission, expiry) without uploading. A verified identity does not mean the token is ready for non-interactive publishing.')),
         !locked && note('shield', t('启用后优先于 npmrc 和环境变量。停用或移除后恢复原有配置。', 'Active tokens take priority over npmrc and environment variables. Disabling or removing restores normal lookup.')))
     }
 

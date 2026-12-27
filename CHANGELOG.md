@@ -3,6 +3,24 @@
 本插件的所有重要改动记录在这里。格式参照 [Keep a Changelog](https://keepachangelog.com/)，
 版本号遵循 [Semantic Versioning](https://semver.org/)。
 
+## [1.3.1] - 2026-12-27
+
+### 修正
+
+- **Token 测试显示发布就绪。** “测试连接”在 whoami 成功后尽力读取 `/-/npm/v1/tokens?perPage=100`，仅按掩码匹配当前 Token，只向页面返回 `bypass_2fa`、包写入权限、吊销/过期、到期时间与包范围，并判定 `ready`、`needs-2fa`、`blocked` 或 `unknown`。Token 列表也会在后台刷新各启用项的属性；读不到属性时降级为仅显示身份通过，不阻止保存。非交互发布需要使用开启 `bypass_2fa` 的 Token，`ready` 仍不保证包范围覆盖目标包。
+- **人工 2FA 挑战后的自动重试。** 非交互发布因 Token 未开启 `bypass_2fa` 被 npm 挑战时，`needs-authorization` 回执不再被下一次发布直接复用。换用当前发布源中已开启 `bypass_2fa`、具备包写入权限且未吊销/过期的 Token 后再次 `publish`，插件会先核对就绪状态，再自动以上一次的 `retry_attempt` 重试并在结果中标记 `recoveredFrom`；Token 尚未就绪时返回原回执与修复提示。自动重试仅适用于 `needs-authorization`，`not-visible`、`outcome-unknown` 等状态仍须人工核验后处理。同步更新中英文提示。
+- **发布等待时间。** 普通发布的版本可见性默认等待由 6 分钟调整为 15 分钟（`900000` ms），`verify` 返回的续查建议默认为 `wait_ms=600000`（工具上限）；`followTimeoutMs` 仍为 30 分钟，避免 registry 处理数分钟时过早报告 `not-visible`。
+- **GitHub Release 改用 REST API。** 新增 `lib/github-release.js`，创建后回查非草稿状态，已存在的非草稿直接复用；Token 依次读取 `GITHUB_TOKEN`、`GH_TOKEN` 与 `git credential fill`，草稿或鉴权失败会明确报错且不泄露 Token。`release` 的 GitHub Release 步骤及恢复提示不再依赖 `gh` CLI。
+
+### 测试
+
+- 功能测试由 27 个增至 33 个，新增 Token 掩码匹配与就绪判定、Token 属性只读白名单、GitHub Release REST 创建与回查、已有 Release 复用与错误处理、GitHub Token 来源、`authorizationRecovery` 自动重试边界等用例；更新 whoami 测试以覆盖 Token 属性读取失败时的降级。
+- 本地 Windows / Node.js 26：`npm test` 通过，包含单元断言、23 个回环集成用例、33 个定向功能用例、图标与真实打包自检。
+
+### 验证
+
+- 本地 `npm run check` 通过；`npm pack` 清单为 40 个文件、约 152.0 kB。
+
 ## [1.3.0] - 2026-12-27
 
 ### 新增

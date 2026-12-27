@@ -4,6 +4,24 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 This is the English counterpart of [CHANGELOG.md](CHANGELOG.md); the Chinese file is authoritative when wording differs.
 
+## [1.3.1] - 2026-12-27
+
+### Fixed
+
+- **The token test shows publishing readiness.** After whoami succeeds, **Test token** makes a best-effort read of `/-/npm/v1/tokens?perPage=100`, matches only the current token by its mask, and returns only `bypass_2fa`, package write permission, revocation/expiry, expiry time and package scopes to the page, classifying the token as `ready`, `needs-2fa`, `blocked` or `unknown`. The token list also refreshes attributes of saved entries in the background; when attributes cannot be read, the result falls back to identity-only without blocking saving. Non-interactive publishing needs a token with `bypass_2fa` enabled, and `ready` still does not guarantee that its package scopes cover the target package.
+- **Automatic retry after a human 2FA challenge.** When a non-interactive publish is challenged because the token lacks `bypass_2fa`, the next publish no longer simply reuses the `needs-authorization` receipt. After replacing the active token for that registry with one that has `bypass_2fa` enabled, package write access and is neither revoked nor expired, calling `publish` again checks readiness and then automatically retries with the previous `retry_attempt`, marking the result with `recoveredFrom`. If the token is not ready, the previous receipt and guidance are returned. Automatic retry applies only to `needs-authorization`; `not-visible`, `outcome-unknown` and other states still require manual verification. Chinese and English guidance was updated.
+- **Publish waiting time.** The default version-visibility wait for an ordinary publish increased from 6 to 15 minutes (`900000` ms), and the follow-up call suggested by `verify` defaults to `wait_ms=600000` (the tool maximum). `followTimeoutMs` remains 30 minutes. This avoids reporting `not-visible` too early when the registry takes several minutes to process an upload.
+- **GitHub Release uses the REST API.** Added `lib/github-release.js`; it reads back the created Release to confirm it is not a draft and reuses an existing non-draft Release. The token is read from `GITHUB_TOKEN`, then `GH_TOKEN`, then `git credential fill`; draft or authentication errors are clear and never leak the token. The GitHub Release step of `release` and its recovery guidance no longer depend on the `gh` CLI.
+
+### Tests
+
+- Feature tests increased from 27 to 33. New cases cover token mask matching and readiness assessment, the read-only whitelist for token attributes, GitHub Release REST creation and read-back, reuse and error handling for an existing Release, GitHub token sources, and `authorizationRecovery` automatic-retry boundaries. The whoami test now covers fallback when token attributes cannot be read.
+- Local Windows / Node.js 26: `npm test` passes, including unit assertions, 23 loopback integration cases, 33 targeted feature cases, icon and real packaging checks.
+
+### Verification
+
+- Local `npm run check` passes; the `npm pack` manifest has 40 files, about 152.0 kB.
+
 ## [1.3.0] - 2026-12-27
 
 ### Added
