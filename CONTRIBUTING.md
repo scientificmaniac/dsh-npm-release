@@ -12,10 +12,10 @@ Its structure follows the actual repository rather than the template it was mode
 
 ## 环境准备 / Setup
 
-- **Node ≥ 20**（`package.json` 的 `engines.node`）。依赖由 package-lock.json 锁定，先运行 `npm ci`。
-- 单元测试不需要登录 npm，也不需要网络：分类器与纯函数都用本地样本驱动。
+- **Node ≥ 20**（`package.json` 的 `engines.node`）。依赖由 package-lock.json 锁定，先运行 `npm ci`；交互式 PTY 与 Sigstore 来源证明分别依赖可选的 `node-pty` 和 `sigstore`，缺省安装会尽量安装可选依赖。
+- 默认的 `npm test` 不需要登录 npm 或访问外网：单元测试用本地样本驱动分类器与纯函数，集成与功能测试只连接回环地址上的测试源并生成本地材料。`npm run test:live` 和手动 smoke 才会访问真实 npmjs。
 - `test/smoke.mjs` 会连真实 registry 并读取本机 `.npmrc`，属于手动自检，不在 CI 中运行。
-- 可选：装好 DSH Desktop 以便从 Host 侧调用 `npm_release` 工具；改动 Host 行为后必须重启 DSH。
+- 可选：装好 DSH Desktop 以便从 Host 侧调用 `npm_release` 工具。改动 Host 或设置页代码后要重载插件并**完全退出后重启 DSH Desktop**；只保存文件不代表正在运行的进程已更新。验收设置页时应在实际 DSH 窗口确认状态能加载、刷新与操作，而不只跑假 Host 测试。
 
 ```bash
 git clone https://github.com/scientificmaniac/dsh-npm-release.git
@@ -28,41 +28,38 @@ npm test
 
 | 路径 | 职责 |
 | --- | --- |
-| `index.js` | Host 入口：注册 `npm_release` 工具、七个动作的编排、服务暴露 |
-| `lib/credentials.js` | 凭据形态诊断、`npm token list` 解析、账号 2FA 查询 |
-| `lib/npm-run.js` | npm 入口定位、隔离 userconfig、缓存、代理变量、命令执行 |
-| `lib/check-runner.js` | 十项发布前检查的编排 |
-| `lib/leak-check.js` | 发布前内容泄露扫描与脱敏 |
-| `lib/package-check.js` | 版本与 `files` 清单一致性、`npm pack` 摘要 |
-| `lib/registry.js` | registry 状态判定、轮询、发布输出分类、授权链接提取 |
-| `lib/publish-runner.js` | 发布编排：授权 / 冷却期 / 失败分诊 / 等待 registry 生效 |
-| `lib/render.js` | 面向模型的文本渲染 |
+| `index.js` | Host 入口：注册 `npm_release` 工具、编排动作、暴露服务 |
+| `client.js` | DSH 设置页 UI：发布设置、暂存管理、发布回执、状态轮询与实时任务 |
+| `lib/service.js`、`lib/config.js` | 工具与设置页共用的服务、Loader/偏好合并、权限锁定与脱敏 |
+| `lib/credentials.js`、`lib/npm-run.js` | 凭据形态诊断、账号 2FA 查询、npm 定位、隔离 userconfig、缓存与子进程环境 |
 | `lib/proxy.js`、`lib/http.js` | 系统代理解析、真实 HTTPS 探测与直连回退 |
-| `lib/reason.js` | `category → message → hint` 三段式失败原因 |
+| `lib/check-runner.js`、`lib/leak-check.js`、`lib/package-check.js` | 发布前检查编排、内容泄露扫描与脱敏、版本/`files` 一致性和 `npm pack` 摘要 |
+| `lib/publish-runner.js`、`lib/publish-worker.js`、`lib/pty-host.js` | 发布与暂存编排、后台 worker、PTY 宿主、冷却期、失败分诊与 registry 可见性等待 |
+| `lib/interactive.js`、`lib/sessions.js`、`lib/host.js` | 本机授权入口、后台任务跟进/取消、会话与 Host 实时任务桥接 |
+| `lib/registry.js`、`lib/archive.js`、`lib/verify.js`、`lib/evidence.js` | registry 查询与输出分类、授权链接提取、归档摘要/差异、深度校验、签名与 Sigstore 来源证据 |
+| `lib/attempts.js`、`lib/staged.js` | 回执记录/确认/对账与暂存清单、人工暂存决策 |
+| `lib/release.js` | 版本提升、CHANGELOG/锁文件同步、提交/标签/推送与 GitHub Release 的预览和恢复 |
+| `lib/render.js`、`lib/reason.js` | 面向模型的文本渲染与 `category → message → hint` 失败原因 |
 | `locale/{zh,en}.json` | 市场展示名与描述 |
-| `cordis.patch.yml` | DSH 装载补丁（`dsh.bundle.patch` 指向它） |
-| `icon.svg` | 插件图标 |
-| `scripts/check.mjs` | 打包自检：manifest、locale、补丁、模块加载、真实 `npm pack` 清单 |
-| `scripts/check-icon.mjs` | 图标自检 |
-| `scripts/probe-2fa.mjs` | 手动对照实验：直连 vs 代理下的 2FA / 凭据链路 |
-| `test/unit.mjs` | 单元测试：纯函数与分类器 |
-| `test/smoke.mjs` | 用最小假 ctx 驱动真实 `apply()` 的手动自检 |
-| `.github/workflows/ci.yml` | 每次 push 与 PR 在 Node 20 / 22 / 24 上跑测试与自检 |
-| `RELEASE_NOTES/v<version>.md` | 每个版本的发行说明 |
-| `README.md` / `README.en.md` | 中文主文档与英文对照 |
-| `CHANGELOG.md` / `CHANGELOG.en.md` | 中文主更新日志与英文对照 |
-| `SECURITY.md` / `SECURITY.en.md` | 中文主安全说明与英文对照 |
+| `cordis.patch.yml`、`icon.svg` | DSH 装载补丁（`dsh.bundle.patch` 指向它）与插件图标 |
+| `scripts/check.mjs`、`scripts/check-icon.mjs`、`scripts/probe-2fa.mjs` | 打包自检、图标自检、手动 2FA/凭据链路对照实验 |
+| `test/unit.mjs`、`test/integration.mjs`、`test/features.test.mjs` | 单元断言、回环 registry 集成、真实 npm/Sigstore/ECDSA/DOM 等定向功能用例 |
+| `test/live-evidence.mjs`、`test/smoke.mjs` | 手动联网证据验收与真实环境 smoke；均不属于默认测试 |
+| `.github/workflows/ci.yml` | push main、PR 与手动触发时，在 Ubuntu/Windows × Node 20/22/24/26 上安装并运行 `npm test` |
+| `RELEASE_NOTES/v<version>.md` | 每个版本的发行说明，供 tag 对应的 GitHub Release 使用 |
+| `README.md` / `README.en.md`、`CHANGELOG.md` / `CHANGELOG.en.md`、`SECURITY.md` / `SECURITY.en.md` | 中英文成对的用法、更新日志与安全说明 |
 
 ## 本地验证 / Local checks
 
 ```bash
-npm test                # 单元 + 图标自检 + 打包自检，不需要网络
-npm run check           # 只跑打包自检
+npm test                # 单元 + 回环集成 + 定向功能 + 图标自检 + 打包自检，不需要外网
+npm run check           # 只跑打包自检（含真实 npm pack 清单）
 npm run check:icon      # 只跑图标自检
+npm run test:live       # 联网核对固定公开版本的归档、registry 签名与 Sigstore 来源证据
 npm run probe           # 手动 2FA / 凭据链路对照实验，会访问 registry
 
 node test/smoke.mjs status   # 真实环境自检（账号、2FA、代理、凭据形态）
-node test/smoke.mjs check    # 对真实包跑十项检查
+node test/smoke.mjs check    # 对真实包跑发布前检查
 node test/smoke.mjs verify   # 对真实包校验 registry
 ```
 
@@ -84,10 +81,15 @@ node test/smoke.mjs verify   # 对真实包校验 registry
 
 | 文件 | 覆盖 |
 | --- | --- |
-| `test/unit.mjs` | 凭据形态与 token scope、发布输出分类、授权链接提取与打码、registry 状态推导、泄露规则与脱敏、npm 入口定位、失效 token |
-| `test/smoke.mjs` | 用最小假 ctx 驱动真实 `apply()`，验证注册的工具确实能跑；会访问真实 registry |
+| 文件 | 覆盖 |
+| --- | --- |
+| `test/unit.mjs` | 凭据形态与 token scope、发布输出分类、授权链接提取与打码、registry 状态推导、泄露规则与脱敏、npm 入口定位、失效 token 等纯逻辑 |
+| `test/integration.mjs` | 回环测试源驱动的检查、发布参数、回执、registry 轮询与差异对比等集成路径 |
+| `test/features.test.mjs` | 定向回归：待定与摘要冲突、验证预算、回执对账、暂存决策、真实 ECDSA/Sigstore 证据三态、授权任务与 Host 路由校验、状态渲染等 |
+| `test/live-evidence.mjs` | 手动联网验收：对 npmjs 固定公开版本实际下载归档并校验签名与 Sigstore/SLSA 证明 |
+| `test/smoke.mjs` | 用最小假 ctx 驱动真实 `apply()` 的手动自检；会访问真实 registry 与本机凭据 |
 
-单元测试不依赖网络：需要真实 registry 文档的地方用本地构造的对象直接喂给纯函数。CI 在 Ubuntu 的 Node 20 / 22 / 24 上跑，因此任何断言都不能依赖 `process.platform` 的当前值。
+默认测试不依赖外网或账号：需要 registry 文档的地方用本地回环服务或构造对象。CI 在 Ubuntu 与 Windows 的 Node 20 / 22 / 24 / 26 上运行 `npm test`，因此断言不能依赖单一平台的路径、shell、PTY 能力或 `process.platform` 当前值。`node-pty` 是可选依赖，CI 在它不可用时会报告交互式 PTY 覆盖被跳过；发布前应确认实际平台的交互路径已被覆盖，不能把跳过的用例当作通过。
 
 ## 文档要求 / Docs
 
@@ -101,18 +103,39 @@ node test/smoke.mjs verify   # 对真实包校验 registry
 
 - 遵循语义化版本：修 bug → patch，兼容新增 → minor，破坏性变更 → major。
 - **纯文档改动不升版本、不发版**——版本号只在有代码或打包内容变化时前进。
-- 发行步骤：
+- 发行前确认：`package.json` 与 `package-lock.json` 的根版本一致；两份 CHANGELOG 都有同一版本和日期；`RELEASE_NOTES/v<version>.md`、中英文 README/SECURITY 已同步；验收记录只写实际观察到的结果。不要把“本地全绿”写成“已发布”。
+- 发行步骤（在干净的发布提交上执行；发布是外部副作用，须由维护者本人授权并完成 2FA）：
 
   ```bash
-  # 1) 改版本 + 两份 CHANGELOG + RELEASE_NOTES/v<version>.md
-  npm test                 # 检查 → 测试 → 打包自检
-  git commit -am "chore(release): <version>"
+  # 1) 代码与文档完成，复查差异与空白错误
+  git status --short
+  git diff --check
+  npm test
+  npm run test:live        # 可选：需要外网；仅证据链路改动或版本验收需要
+
+  # 2) 提交、打附注标签并推送；标签与 package.json 版本一致
+  git add <本次文件>
+  git commit -m "chore(release): <version>"
   git tag -a v<version> -m "<version>"
-  git push origin main && git push origin v<version>
+  git push origin main
+  git push origin v<version>
+
+  # 3) 仅向官方源发布；npmjs 默认需要维护者本人的网页/2FA 确认
+  npm whoami --registry=https://registry.npmjs.org/
+  npm publish --registry=https://registry.npmjs.org/ --access public
+
+  # 4) 以 registry 回读为准，不以终端退出码或本地日志为准
+  npm view dsh-npm-release@<version> version dist.integrity dist.tarball --registry=https://registry.npmjs.org/
+  npm view dsh-npm-release dist-tags --json --registry=https://registry.npmjs.org/
+
+  # 5) 为已推送的标签创建正式 GitHub Release（非草稿）；没有 gh 时用 GitHub 网页完成
+  gh release create v<version> --verify-tag --title v<version> --notes-file RELEASE_NOTES/v<version>.md
   ```
 
-- 标签与 `package.json` 版本必须一致。已发布的版本不可覆盖，出问题只能发下一个补丁版本。
-- npm 不允许覆盖已发布版本；unpublish 之后包名有 24 小时冷却期，期间无法重新发布。
+- 本机 npm 默认源可能是镜像；发布命令显式指定官方源，绝不要把镜像当作发布目标。不要把 token、OTP 或口令写进命令参数、仓库文件或发行说明；需要登录时由本人在终端或浏览器完成。CI 发布可使用 npm Trusted Publishing（OIDC），不要把长期写权限 token 放进 Actions。
+- 标签与 `package.json` 版本必须一致，且标签应指向实际发布的提交。已发布的版本不可覆盖，出问题只能发下一个补丁版本。
+- npm 不允许覆盖已发布版本；unpublish 之后包名有 24 小时冷却期，期间无法重新发布。若 `npm publish` 超时、断线或结果未知，先核验 registry 与回执，不要立即重跑；确认版本已经可见后继续创建 GitHub Release，确认确实未上传且授权会话已结束才重新授权。
+- 发布后用真实安装源或 `npm view` 核对版本、dist-tags、tarball 完整性，再把实际结果补记到验收记录与 GitHub Release 说明。文档补记是纯文档提交，不更换已发布的版本或已推送的发行标签。
 
 ## 提交与 PR / Commits and pull requests
 

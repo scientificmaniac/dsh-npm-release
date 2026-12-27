@@ -26,7 +26,7 @@ dsh plugin --profile desktop install .
 
 ## 当前源码的用法
 
-Node 建议使用 20.17 或更高版本。源码安装先运行 `npm ci --include=optional`；可选的 `node-pty` 用于交互式 PTY 发布，可选的 `sigstore` 用于来源证明校验，普通发布与仅校验 registry 签名不需要它们。在 DSH 设置 → npm 发布中设置语言、默认 tag、访问级别及交互模式，查看当前任务、授权链接和取消按钮。快捷命令为 `/npm-release status`。
+Node 建议使用 20.17 或更高版本。源码安装先运行 `npm ci --include=optional`；可选的 `node-pty` 用于交互式 PTY 发布，可选的 `sigstore` 用于来源证明校验，普通发布与仅校验 registry 签名不需要它们。在 DSH 设置 → npm 发布中设置语言、默认 tag、访问级别及交互模式，查看当前任务、授权链接和取消按钮。设置页分为**发布设置、暂存管理、发布回执**三个标签：可手动刷新状态，页面可见时自动轮询；在回执中按包名、版本、标签搜索并按状态筛选；具备下方相应权限时，可在满足安全条件后审阅并审批暂存。快捷命令为 `/npm-release status`。
 
 | npm_release 动作 | 行为 |
 |---|---|
@@ -58,7 +58,7 @@ Node 建议使用 20.17 或更高版本。源码安装先运行 `npm ci --includ
 
 ### 授权、对账与证据（1.2.0，2026-12-27）
 
-- **交互式授权**：直接发布和暂存遇到网页 2FA 时，普通工具调用先返回短时本机入口及 `task_id`，不会把 npm 授权 URL 写入工具历史、回执或模型输出。请在运行 DSH 的电脑上打开入口并本人确认，也可在设置页查看实时进度与取消。原 PTY 任务继续持有锁并等待；用 `status` / `cancel` 携带任务 ID 跟进，结果保留 15 分钟。Host 提供实时授权回调时沿用同步等待。授权会话超时为 `authorization-timeout`；旧入口在确认会话结束后失效，先核验再决定是否重新授权。
+- **交互式授权**：直接发布和暂存遇到网页 2FA 时，普通工具调用先返回短时本机入口及 `task_id`，不会把 npm 授权 URL 写入工具历史、回执或模型输出。后台任务就绪后只短暂等待实时回调（有回调默认约 8 秒，无回调约 2 秒），不会占住工具调用直到整个授权超时；Host 的实时回调与设置页仍会继续收到进度。请在运行 DSH 的电脑上打开本机入口并本人确认，也可在设置页查看实时进度与取消。入口页先在回环地址等待 npm 给出授权请求，期间每 2 秒刷新本机页面；拿到地址后才显示跳转到 npm 的链接，不自动打开或跳转。原 PTY 任务继续持有锁并等待；用 `status` / `cancel` 携带任务 ID 跟进，结果保留 15 分钟。任务进入验证或退出后，入口与旧任务失效。授权会话超时为 `authorization-timeout`；结果未知时先核验，不要重复发布或授权。
 - **验证等待与待定**：未确认版本默认最多等待 `360000` ms（约每 5 秒查询），可用 `wait_ms`（上限 600000 ms）或 `verifyRetryMs` 调整，0 只查一次。`follow: true` 需显式版本且不能同时给 `wait_ms`，默认预算 `followTimeoutMs = 1800000`（30 分钟），默认间隔 10 秒、最少 2 秒。已有 `published` 回执或仅本地比对且包名不同的快捷场景不等待。未确认时 `pending: true`，输出续查调用，不表示失败或已发布。版本可见与目标 tag 已传播分开判定。
 - **registry 与回执对账**：HTTP 202 表示源仍在处理（`not-visible` / `processing`），不是未知或失败。版本清单与单版本端点按名称、版本和 SHA-512 核对，摘要冲突判未知；401/403/冲突/连续未知快速收敛。`status` 与设置页轮询会主动核验待定回执，仅当版本可见、tag 匹配且摘要严格一致时确认 `published`；`autoReconcile: false` 可关闭自动对账。外部 CLI 发布可传 `adopt_external: true` 与可信的 `expected_integrity`（或同版本本地摘要）建立回执。
 - **来源证据**：`verify_signatures` 用 Node crypto 校验 registry 对 `name@version:integrity` 的 ECDSA P-256 签名；`verify_provenance` 使用可选的 `sigstore` 4.x 校验透明日志、证书与 in-toto SLSA 证明的 subject/predicate/摘要。每条证据明确返回 `verified`、`unavailable`（缺依赖、缺证据、TUF/网络/响应不可用）或 `invalid`（存在但验签或绑定失败）。两种失败均使 `ok: false`，且阻止后续 smoke/load 与回执确认。`sigstoreOffline: true` 仅使用已有 TUF 缓存并强制缓存模式，首次仍需联网预热。`npm run test:live` 是本机可复跑的联网真实验收。

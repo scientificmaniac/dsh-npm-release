@@ -2,6 +2,7 @@ import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import { once } from 'node:events'
+import { setTimeout as delay } from 'node:timers/promises'
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -46,7 +47,7 @@ const server = http.createServer(async (req, res) => {
     if (req.headers.authorization !== 'Bearer fake-private-token') { res.statusCode = 403; return res.end('{}') }
     let raw = ''
     for await (const chunk of req) raw += chunk
-    if (name === 'prompt-fixture' && req.headers['npm-otp'] !== 'fixture-session') {
+    if (['prompt-fixture', 'prompt-tool'].includes(name) && req.headers['npm-otp'] !== 'fixture-session') {
       res.writeHead(401, { 'www-authenticate': 'OTP' })
       return res.end(JSON.stringify({ authUrl: 'https://www.npmjs.com/auth/cli/abc-123', doneUrl: registry + '/-/v1/done?authId=local' }))
     }
@@ -428,6 +429,7 @@ test('authorized dry run emits no PUT, even when static credentials are availabl
 
 
 test('real npm holds the same PTY while a loopback registry waits for a simulated browser confirmation', async t => {
+  delivered = false
   try { await import('node-pty') } catch { return t.skip('optional node-pty unavailable') }
   const dir = await fixture('prompt-fixture')
   const { execute, handler } = plugin(dir, { credentialRef: 'fixture' })
@@ -444,4 +446,79 @@ test('real npm holds the same PTY while a loopback registry waits for a simulate
   assert.match(result, /已发布/, result)
   assert.ok(!result.includes('abc-123') && !result.includes('fixture-session'))
   assert.equal(requests.slice(start).filter(r => r.method === 'PUT').length, 2)
+})
+
+test('tool without callback returns a live link before real npm finishes the loopback challenge', { timeout: 30000 }, async t => {
+  try { await import('node-pty') } catch { return t.skip('optional node-pty unavailable') }
+  delivered = false
+  const name = 'prompt-tool'
+  const dir = await fixture(name)
+  const { execute } = plugin(dir, { credentialRef: 'fixture', authTimeoutMs: 16000, verifyTimeoutMs: 3000 })
+  const start = requests.length
+  const caller = new AbortController()
+  const result = await execute({ action: 'publish', interactive: true }, { signal: caller.signal })
+  const status = JSON.parse(result.split('\n').find(line => line.startsWith('{"action":"status"')) ?? '{}')
+  assert.ok(status.task_id, result)
+  try {
+    caller.abort()
+    const link = result.match(/http:\/\/127\.0\.0\.1:\d+\/[\da-f-]+/)?.[0]
+    assert.ok(link, result)
+    let current
+    for (let i = 0; i < 100; i++) {
+      current = await execute(status)
+      if (current.includes('waiting-for-authorization')) break
+      await delay(50)
+    }
+    assert.match(current, /waiting-for-authorization/)
+    assert.doesNotMatch(result + current, /abc-123|fixture-session/)
+    assert.equal(documents.has(name), false)
+    assert.match(await (await fetch(link)).text(), /auth\/cli\/abc-123/)
+    delivered = true
+    for (let i = 0; i < 150; i++) {
+      current = await execute(status)
+      if (current.includes('已发布')) break
+      await delay(50)
+    }
+    assert.match(current, /已发布/, current)
+    assert.equal(requests.slice(start).filter(r => r.method === 'PUT').length, 2)
+    const receipt = await readAttempt({ registry, name, version: '1.0.0', stateDir })
+    assert.equal(receipt.taskId, status.task_id)
+    assert.equal(receipt.integrity, sha512(documents.get(name).bytes))
+    assert.equal(receipt.status, 'published')
+    await assert.rejects(fetch(link))
+  } finally { await execute({ action: 'cancel', task_id: status.task_id }) }
+})
+
+test('release resumes a rejected atomic push to an isolated bare repository without bumping twice', async () => {
+  const dir = await fixture('resume-demo')
+  const remote = await mkdtemp(path.join(tmp, 'bare-'))
+  const git = async (...args) => {
+    const result = await runCommand({ command: 'git', cwd: dir, args })
+    assert.equal(result.exitCode, 0, result.combined)
+    return result.stdout.trim()
+  }
+  await git('init', '-b', 'main')
+  await git('init', '--bare', remote)
+  await git('config', 'user.name', 'Fixture')
+  await git('config', 'user.email', 'fixture@example.org')
+  await git('config', 'commit.gpgsign', 'false')
+  await git('config', 'tag.gpgsign', 'false')
+  await git('add', '.')
+  await git('commit', '-m', 'initial')
+  await git('remote', 'add', 'local-fixture', remote)
+  const hook = path.join(remote, 'hooks', 'pre-receive')
+  await writeFile(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  const { execute } = plugin(dir, { permissions: { release: true, push: true } })
+  const args = { action: 'release', git_remote: 'local-fixture', commit: true, git_tag: true, push: true, dry_run: false }
+  const outcome = await execute(args)
+  const head = await git('rev-parse', 'HEAD')
+  assert.ok(outcome.includes('resume_head=' + head), outcome)
+  assert.equal(await git('ls-remote', 'local-fixture'), '')
+  await rm(hook)
+  assert.match(await execute({ ...args, resume_head: await git('rev-parse', 'HEAD^') }), /Resume requires/)
+  const resumed = await execute({ ...args, resume_head: head })
+  assert.match(resumed, /resume-demo@1\.0\.1/, resumed)
+  assert.equal(await git('rev-parse', 'HEAD'), head)
+  assert.equal(await git('ls-remote', 'local-fixture', 'refs/heads/main'), head + '\trefs/heads/main')
+  assert.equal(await git('ls-remote', 'local-fixture', 'refs/tags/v1.0.1'), head + '\trefs/tags/v1.0.1')
 })

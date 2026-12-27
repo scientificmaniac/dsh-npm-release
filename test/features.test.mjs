@@ -19,8 +19,10 @@ import { fetchPackageState, inspectVersion, lookupVersion, waitForVersion } from
 import { confirmAttempt, readAttempt, recentAttempts, reconcileAttempt, recordDecision, recordPublish } from '../lib/attempts.js'
 import { verifyEvidence } from '../lib/evidence.js'
 import { verificationPolicy, verifyPackage } from '../lib/verify.js'
-import { renderPublishResult, renderVerifyResult } from '../lib/render.js'
-import { runPublish } from '../lib/publish-runner.js'
+import { renderPublishResult, renderStatus, renderVerifyResult } from '../lib/render.js'
+import { runPublish, authorizationLink } from '../lib/publish-runner.js'
+import { apply } from '../index.js'
+import { setTimeout as delay } from 'node:timers/promises'
 import { interactiveTools } from '../lib/interactive.js'
 import { connectHost } from '../lib/host.js'
 
@@ -419,6 +421,8 @@ test('recentAttempts 只暴露白名单字段、按时间倒序并限制 20 条'
   for (let index = 0; index < 21; index++) {
     const opts = publishOptions('history', { stateDir: dir, version: `1.0.${index}`, settings: { authMode: 'token', authorization: 'npm_SUPERSECRETVALUE', authToken: 'npm_SUPERSECRETVALUE' }, registry: `https://r${index}.example.test` })
     await recordPublish(opts, async attemptId => ({ status: 'outcome-unknown', attemptId, stageId: `stage-${index}`, classification: 'unknown', exitCode: 1, timedOut: true }))
+    // 回执按毫秒时间戳倒序；让每条的 startedAt 真正递增，避免快文件系统上同毫秒写入导致排序并列。
+    await new Promise(resolve => setTimeout(resolve, 5))
   }
   await writeFile(path.join(dir, 'not-a-receipt.json'), '{}')
   const history = await recentAttempts(dir)
@@ -564,6 +568,140 @@ test('interactiveTools 遇到挑战先返回任务入口，随后可查询、取
   assert.match(expiry, /任务已过期/)
 })
 
+test('follow: cancelling a long polling budget interrupts the sleep without another request', async t => {
+  let requests = 0
+  const endpoint = await serve((req, res) => { requests++; json(res, {}, 202) })
+  t.after(() => endpoint.close())
+  const controller = new AbortController()
+  await assert.rejects(verifyPackage({ name: 'pending', version: '1.0.0', registry: endpoint.url, stateDir: stateDir('follow'),
+    settings: { registry: endpoint.url, network, tag: 'latest' }, signal: controller.signal,
+    args: { follow: true, compare_local: false }, config: { followTimeoutMs: 3000 },
+    onPoll() { setTimeout(() => controller.abort(), 10) },
+  }), { name: 'AbortError' })
+  assert.equal(requests, 2)
+})
+
+test('bridge: distinguish a complete trusted PTY link from partial, masked and unrelated URLs', () => {
+  const registry = 'https://registry.npmjs.org'
+  const url = 'https://www.npmjs.com/auth/cli/abc-123'
+  assert.equal(authorizationLink(url.slice(0, -2), registry), undefined)
+  assert.equal(authorizationLink(url + '\x1b]0;terminal\x07\x1b[2KPress ENTER', registry), url)
+  assert.equal(authorizationLink(url + 'Press ENTER to open in the browser...', registry), url)
+  assert.equal(authorizationLink('https://www.npmjs.com/auth/cli/***\n' + url + '\r\n', registry), url)
+  assert.equal(authorizationLink('https://other.invalid/auth/cli/abc\n', registry), undefined)
+  assert.equal(authorizationLink('https://user@www.npmjs.com/auth/cli/abc\n', registry), undefined)
+  assert.equal(authorizationLink('https://www.npmjs.com/auth/cli/***\n', registry), undefined)
+})
+
+test('bridge: a stalled host callback cannot hide the link or cancel the worker when the tool returns', async () => {
+  const caller = new AbortController()
+  let received, worker
+  const tool = interactiveTools(async (_, exec) => {
+    worker = exec.signal
+    await exec.onAuthRequired({ name: 'demo', version: '1.0.0', attemptId: 'a1', registry: 'https://registry.example',
+      url: 'https://www.npmjs.com/auth/cli/private', link: 'http://127.0.0.1:4321/opaque' })
+    await once(exec.signal, 'abort')
+    return 'stopped'
+  }, { interactiveReturnMs: 10 })
+  const result = await tool({ action: 'publish', interactive: true }, { signal: caller.signal,
+    onAuthRequired(event) { received = event; return new Promise(() => {}) } })
+  assert.match(result, /waiting-for-authorization/)
+  assert.ok(result.includes(received.link))
+  assert.ok(!result.includes(received.url))
+  caller.abort()
+  assert.equal(worker.aborted, false)
+  const id = JSON.parse(result.split('\n').find(line => line.startsWith('{"action":"status"'))).task_id
+  await tool({ action: 'cancel', task_id: id })
+  assert.equal(worker.aborted, true)
+  await delay(0)
+  assert.equal(await tool({ action: 'status', task_id: id }), 'stopped')
+})
+
+test('bridge: registered tool, detached worker, delayed PTY prompt, reconnect, cancel and receipt', { timeout: 20000 }, async t => {
+  try { await import('node-pty') } catch { return t.skip('optional node-pty unavailable') }
+  const dir = stateDir('bridge-fixture')
+  const state = stateDir('bridge-history')
+  const manifest = { name: 'bridge-fixture', version: '1.0.0' }
+  await mkdir(dir)
+  await writeFile(path.join(dir, 'package.json'), JSON.stringify(manifest))
+  const archive = path.join(tmp, 'bridge.tgz')
+  await createTar({ cwd: dir, prefix: 'package/', gzip: true, file: archive }, ['package.json'])
+  const summary = { ...manifest, filename: 'bridge.tgz', files: [{ path: 'package.json' }], integrity: sha512(await readFile(archive)) }
+  const endpoint = await serve((req, res) => json(res, {}, 404))
+  t.after(() => endpoint.close())
+  const gate = path.join(tmp, 'show-link')
+  const stub = path.join(tmp, 'bridge-cli.cjs')
+  await writeFile(stub, `
+    const fs = require('node:fs')
+    const path = require('node:path')
+    if (process.argv[2] === 'pack') {
+      fs.copyFileSync(${JSON.stringify(archive)}, path.join(process.argv[process.argv.indexOf('--pack-destination') + 1], 'bridge.tgz'))
+      console.log(JSON.stringify([${JSON.stringify(summary)}]))
+    } else if (process.argv[2] === 'publish' && process.stdout.isTTY) {
+      const gate = ${JSON.stringify(gate)}
+      const tick = setInterval(() => {
+        if (!fs.existsSync(gate)) return
+        clearInterval(tick)
+        process.stdout.write('Authenticate your account at:\\r\\nhttps://www.npmjs.com/auth/cli/')
+        setTimeout(() => console.log('private-demo-id'), 20)
+      }, 30)
+      setTimeout(() => process.exit(1), 12000)
+    } else process.exit(2)
+  `)
+  const saved = { ...process.env }
+  t.after(() => { process.env = saved })
+  process.env.DSH_NPM_RELEASE_NPM_CLI = stub
+  process.env.DSH_NPM_RELEASE_NODE = process.execPath
+  process.env.npm_config_userconfig = path.join(tmp, 'empty-user.npmrc')
+  process.env.npm_config_globalconfig = path.join(tmp, 'empty-global.npmrc')
+  const connect = () => {
+    let definition
+    apply({ tools: { register(tool) { definition = tool } }, effect(fn) { fn() } },
+      { stateDir: state, registry: endpoint.url, proxy: 'off', interactiveReturnMs: 40, authTimeoutMs: 10000, verifyTimeoutMs: 100 })
+    return (args, exec) => definition.execute(args, { agent: { session: { header: { cwd: dir } } }, ...exec })
+  }
+  const execute = connect()
+  const events = []
+  const started = await execute({ action: 'publish', interactive: true, skip_check: true }, { onProgress: e => events.push(e) })
+  const status = JSON.parse(started.split('\n').find(line => line.startsWith('{"action":"status"')) ?? '{}')
+  assert.ok(status.task_id, started)
+  const cancel = { action: 'cancel', task_id: status.task_id }
+  const link = started.match(/http:\/\/127\.0\.0\.1:\d+\/[\da-f-]+/)?.[0]
+  try {
+    assert.ok(link, started)
+    const pending = await fetch(link)
+    assert.equal(pending.headers.get('cache-control'), 'no-store')
+    assert.doesNotMatch(await pending.text(), /<a /)
+    assert.equal((await fetch(new URL('/wrong', link))).status, 404)
+    const reconnect = connect()
+    assert.ok((await reconnect(status)).includes(link))
+    await writeFile(gate, 'ready')
+    let live
+    for (let i = 0; i < 100; i++) {
+      live = await execute(status)
+      if (live.includes('waiting-for-authorization')) break
+      await delay(40)
+    }
+    assert.match(live, /waiting-for-authorization/)
+    assert.ok(live.includes(link))
+    assert.match(await (await fetch(link)).text(), /auth\/cli\/private-demo-id/)
+    assert.doesNotMatch(JSON.stringify([started, live, events, await reconnect(status)]), /private-demo-id/)
+    await reconnect(cancel)
+    const opts = { ...manifest, registry: endpoint.url, stateDir: state }
+    let receipt
+    for (let i = 0; i < 120; i++) {
+      receipt = await readAttempt(opts)
+      if (receipt?.endedAt) break
+      await delay(40)
+    }
+    assert.equal(receipt.taskId, status.task_id)
+    assert.equal(receipt.aborted, true)
+    assert.equal(receipt.status, 'outcome-unknown')
+    assert.doesNotMatch(JSON.stringify(receipt), /private-demo-id|127\.0\.0\.1:\d+\/[a-f0-9-]{36}/)
+    await assert.rejects(fetch(link))
+  } finally { await execute(cancel) }
+})
+
 test('runPublish 交互模式识别可信授权链接且不把原始链接写进回执或输出', async t => {
   const dir = stateDir('runner-fixture')
   await mkdir(dir, { recursive: true })
@@ -611,6 +749,88 @@ test('runPublish 交互模式识别可信授权链接且不把原始链接写进
 // ——————————————————————————————————————————————
 // 宿主 HTTP：仅 POST JSON、白名单偏好、锁定策略与任务入口
 // ——————————————————————————————————————————————
+test('stage: a changed digest blocks approval and a zero exit alone cannot confirm a decision', async t => {
+  try { await import('node-pty') } catch { return t.skip('optional node-pty unavailable') }
+  const registry = 'https://staging.invalid'
+  const dir = stateDir('offline-stage')
+  await mkdir(dir)
+  const item = { id: randomUUID(), packageName: 'stage-fixture', version: '1.0.0', tag: 'next', shasum }
+  const stub = path.join(dir, 'stage-stub.cjs')
+  const log = path.join(dir, 'calls')
+  await writeFile(stub, `
+    const [, , command, op, id] = process.argv
+    const item = ${JSON.stringify(item)}
+    if (command !== 'stage' || item.id !== id) process.exit(2)
+    require('node:fs').appendFileSync(${JSON.stringify(log)}, op + '\\n')
+    if (op === 'view') console.log(JSON.stringify(item))
+    else if (op === 'approve') console.log('Staged package ' + id + ' approved and published successfully.')
+    else if (op === 'reject') console.log('Waiting for confirmation')
+    else process.exit(2)
+  `)
+  const saved = { ...process.env }
+  t.after(() => { process.env = saved })
+  process.env.DSH_NPM_RELEASE_NODE = process.execPath
+  process.env.DSH_NPM_RELEASE_NPM_CLI = stub
+  process.env.npm_config_userconfig = path.join(dir, 'empty-user')
+  process.env.npm_config_globalconfig = path.join(dir, 'empty-global')
+  let handle
+  connectHost({
+    effect(fn) { fn() },
+    inject(keys, fn) {
+      fn({ effect(f) { f() }, connection: { requestRejection() {} }, webServer: { register(spec) { handle = spec.handler } } })
+    },
+  }, { stateDir: stateDir('stage-receipts'), stageDir: dir, registry, tls: { strictSSL: true },
+    permissions: { stageManage: true }, proxy: 'off', authTimeoutMs: 5000 })
+  async function request(op, overrides = {}) {
+    const payload = { op, ...item, name: item.packageName, registry, confirm: op + ' ' + item.id, ...overrides }
+    const req = Object.assign(Readable.from([JSON.stringify(payload)]), {
+      method: 'POST', url: '/npm-release/stage', headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' },
+    })
+    const res = { writeHead(code) { this.code = code }, end(value) { this.data = JSON.parse(value) } }
+    await handle(req, res)
+    return res
+  }
+  assert.equal((await request('reject', { confirm: '' })).code, 403)
+  assert.equal((await request('approve', { shasum: 'f'.repeat(40) })).code, 409)
+  assert.equal(await readFile(log, 'utf8'), 'view\n')
+  assert.equal((await request('approve')).data.data, 'approve')
+  assert.match((await request('reject')).data.error, /unconfirmed/)
+  assert.equal(await readFile(log, 'utf8'), 'view\nview\napprove\nview\nreject\n')
+})
+
+test('设置页兼容新版 DSH 鉴权，只接受宿主传入且仍有效的 owner Peer', async () => {
+  let route
+  const connection = {}
+  const host = connectHost({
+    inject(keys, fn) {
+      fn({ connection, webServer: { register(spec) { route = spec } }, effect(fn) { fn() } })
+    },
+    effect(fn) { fn() },
+  }, { stateDir: stateDir('host-peer') })
+  assert.equal(route.auth, 'required')
+  const controller = new AbortController()
+  const owner = { principal: { kind: 'owner' }, signal: controller.signal }
+  async function request(peer, action = 'settings') {
+    const req = Object.assign(Readable.from([JSON.stringify({ tag: 'beta', peer: owner })]), {
+      method: 'POST', url: '/npm-release/' + action, headers: { 'content-type': 'application/json' },
+    })
+    const res = { writeHead(code) { this.code = code }, end(value) { this.data = JSON.parse(value) } }
+    await route.handler(req, res, peer)
+    return res
+  }
+  assert.equal((await request()).code, 403)
+  assert.equal((await request({ principal: owner.principal })).code, 403)
+  assert.equal((await request({ ...owner, principal: { kind: 'guest' } })).code, 403)
+  assert.deepEqual(await host.preferences(), {})
+  assert.equal((await request(owner)).code, 200)
+  assert.equal((await request(owner, 'status')).data.settings.tag, 'beta')
+  connection.requestRejection = () => 401
+  assert.equal((await request(owner)).code, 401)
+  delete connection.requestRejection
+  controller.abort()
+  assert.equal((await request(owner, 'status')).code, 403)
+})
+
 test('connectHost 的状态、设置和鉴权边界固定，偏好只接受白名单字段', async t => {
   const dir = stateDir('host-fixture')
   await mkdir(dir, { recursive: true })
@@ -715,4 +935,16 @@ test('renderPublishResult 对授权超时、阶段列表与摘要冲突给出可
   assert.ok(en.includes('"wait_ms":360000'))
   const mismatch = renderPublishResult({ ...base, stage: false, status: 'outcome-unknown', mismatch: true }, 'zh')
   assert.match(mismatch, /回执未确认/)
+})
+
+test('renderStatus 的版本行来自当前包且不泄露内部诊断标记', async () => {
+  const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+  const text = renderStatus({
+    dir: 'C:\\workspace\\demo', registry: 'https://registry.npmjs.org', npm: { command: 'npm', source: 'test' },
+    probe: { ok: true, status: 200, elapsedMs: 1, attempts: [1] }, proxy: null,
+    account: { ok: true, mode: 'auth-only' }, receipt: null, auth: 'interactive', shape: { ok: true, shape: 'classic' },
+    tag: 'latest', access: 'public', unbound: false,
+  }, 'zh')
+  assert.deepEqual(text.split('\n').slice(0, 2), ['npm 发布环境', `dsh-npm-release@${pkg.version}`])
+  assert.doesNotMatch(text, /interactiveReturnMs|task_id/)
 })
