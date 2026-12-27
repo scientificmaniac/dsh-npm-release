@@ -21,6 +21,7 @@ This is the English counterpart of [CHANGELOG.md](CHANGELOG.md); the Chinese fil
 ### Verification
 
 - Local `npm run check` passes; the `npm pack` manifest has 40 files, about 152.0 kB.
+- Post-publication checks: `npm view dsh-npm-release@1.3.1` confirms the version is visible with a `dist.integrity` matching the uploaded tarball (`sha512-zvpJhJoL…vnOb+d9bS/hVw==`, shasum `4b1d9f12…`), and `latest` points to `1.3.1`; GitHub Actions CI passed on commit `6848068` (run `52104695547`), and the `v1.3.1` Release is published (non-draft).
 
 ## [1.3.0] - 2026-12-27
 

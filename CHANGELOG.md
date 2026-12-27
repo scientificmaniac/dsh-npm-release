@@ -20,6 +20,7 @@
 ### 验证
 
 - 本地 `npm run check` 通过；`npm pack` 清单为 40 个文件、约 152.0 kB。
+- 正式发布后核对：`npm view dsh-npm-release@1.3.1` 确认版本可见，`dist.integrity` 与上传包一致（`sha512-zvpJhJoL…vnOb+d9bS/hVw==`，shasum `4b1d9f12…`），`latest` 已指向 `1.3.1`；GitHub Actions 在提交 `6848068` 上 CI 通过（run `52104695547`），`v1.3.1` Release 已创建且为非草稿。
 
 ## [1.3.0] - 2026-12-27
 
