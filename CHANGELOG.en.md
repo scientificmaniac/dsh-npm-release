@@ -4,6 +4,18 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 This is the English counterpart of [CHANGELOG.md](CHANGELOG.md); the Chinese file is authoritative when wording differs.
 
+## [1.2.1] - 2026-12-27
+
+### Fixed
+
+- Interactive background jobs on Linux now carry local control messages over an abstract-namespace socket instead of placing the socket file inside the state directory. Long custom state directories previously made the path exceed the system limit and caused `EINVAL` at startup. State, logs, and receipts still live in the original directory; task authorization and stale-socket cleanup rules are unchanged. Windows named pipes and other platforms are unchanged.
+- Strengthened ordering assertions in the publish-task regression test so tasks created within the same millisecond cannot fail sporadically. The 24 new-path cases cover real pseudo-terminal authorization, reconnects, and cancellation. [Full details](CHANGELOG.md)
+
+### Verification
+
+- Local Windows / Node.js 26: `npm test` and `npm run check` pass, including isolated integration, feature tests, and packed-install checks.
+- GitHub Actions: Ubuntu and Windows, each on Node.js 20, 22, 24, and 26, including the real interactive path when `node-pty` is available.
+
 ## [1.2.0] - 2026-12-27
 
 ### Added
