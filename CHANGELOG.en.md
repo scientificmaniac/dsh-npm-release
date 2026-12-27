@@ -25,7 +25,7 @@ This is the English counterpart of [CHANGELOG.md](CHANGELOG.md); the Chinese fil
 ### Verification
 
 - Local Windows / Node.js 26: `npm test` and `npm run check` pass; the `npm pack` manifest has 39 files, about 142.3 kB.
-- After publication, GitHub Actions runs on Ubuntu and Windows for Node.js 20, 22, 24 and 26.
+- Post-publication checks: `npm view dsh-npm-release@1.3.0` confirms the version is visible with an integrity matching the uploaded tarball (`sha512-dD9t8aku…`, shasum `11d2036c…`) and `latest` points to `1.3.0`; GitHub Actions CI passed on commit `dc84867` and the `v1.3.0` Release is published (non-draft).
 
 ## [1.2.1] - 2026-12-27
 

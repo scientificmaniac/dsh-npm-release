@@ -24,7 +24,7 @@
 ### 验证
 
 - 本地 Windows / Node.js 26：`npm test` 与 `npm run check` 通过；`npm pack` 清单为 39 个文件、约 142.3 kB。
-- 正式发布后由 GitHub Actions 在 Ubuntu、Windows 上分别覆盖 Node.js 20、22、24、26。
+- 正式发布后核对：`npm view dsh-npm-release@1.3.0` 确认版本可见，摘要与上传包一致（`sha512-dD9t8aku…`，shasum `11d2036c…`），`latest` 已指向 `1.3.0`；GitHub Actions 在提交 `dc84867` 上 CI 通过，`v1.3.0` Release 已创建且为非草稿。
 
 ## [1.2.1] - 2026-12-27
 
